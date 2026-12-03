@@ -14,7 +14,7 @@ import app from '@renderer/main'
 import languageConfig from '@renderer/assets/l10n/_l10nconfig.json'
 
 import { i18n } from '@renderer/main'
-import { markRaw, defineAsyncComponent, reactive } from 'vue'
+import { markRaw, defineAsyncComponent, reactive, toRaw } from 'vue'
 import { Logger, LogType, PopInfo, PopType } from './base'
 import { useSettingsStore } from '@renderer/state/settings'
 import { useUIStore } from '@renderer/state/ui'
@@ -78,6 +78,7 @@ export const optDefault: { [key: string]: any } = {
     notice_group: {},
     auto_connect: false,
     local_emoji_folder: null,
+    web_emoji_folder: null,
     connection_history: [],
     // View
     language: 'zh-CN',
@@ -698,8 +699,10 @@ export function getRaw(name: string) {
  */
 export function save(name: string, value: any) {
     if (!cacheConfigs) cacheConfigs = {}
-    cacheConfigs[name] = value
-    useSettingsStore().sysConfig[name] = value
+    const { sysConfig } = useSettingsStore()
+    // 两者共享对象时，通过 store 写入才能触发响应式更新。
+    if (toRaw(sysConfig) !== cacheConfigs) cacheConfigs[name] = value
+    sysConfig[name] = value
     saveAll()
 }
 export function saveAll(config = {} as { [key: string]: any }) {

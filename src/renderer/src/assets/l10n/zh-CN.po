@@ -1122,6 +1122,27 @@ msgstr ""
 msgid "本地表情"
 msgstr ""
 
+msgid "设置网络目录"
+msgstr ""
+
+msgid "网络目录地址"
+msgstr ""
+
+msgid "支持 WebDAV 和可浏览的 HTTP(S) 目录"
+msgstr ""
+
+msgid "加载目录"
+msgstr ""
+
+msgid "移除目录"
+msgstr ""
+
+msgid "请输入有效的 HTTP(S) 目录地址"
+msgstr ""
+
+msgid "无法加载网络目录，请检查目录权限和跨域设置"
+msgstr ""
+
 msgid "选择文件夹"
 msgstr ""
 
