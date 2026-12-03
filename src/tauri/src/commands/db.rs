@@ -6,51 +6,56 @@ use log::{debug, error, info};
 use rand::RngCore;
 use std::fs;
 use std::path::PathBuf;
-use std::sync::Mutex;
+use std::sync::Arc;
+use tauri::async_runtime::{spawn_blocking, Mutex};
 use tauri::{AppHandle, Emitter, Manager, State};
 
 // ── 全局状态 ────────────────────────────────────────────────
 
-/// Tauri managed state：用 Mutex 包装 SQLite 连接
-pub struct DbState(pub Mutex<DbStateInner>);
+/// Tauri managed state：在后台串行访问 SQLite 连接
+pub struct DbState(Arc<Mutex<DbStateInner>>);
 
-pub struct DbStateInner {
-    pub data_dir: PathBuf,
-    pub enabled: bool,
-    pub conn: Option<Connection>,
+struct DbStateInner {
+    data_dir: PathBuf,
+    enabled: bool,
+    conn: Option<Connection>,
 }
 
 impl DbState {
     pub fn new(data_dir: PathBuf, enabled: bool) -> Self {
-        Self(Mutex::new(DbStateInner {
+        Self(Arc::new(Mutex::new(DbStateInner {
             data_dir,
             enabled,
             conn: None,
-        }))
+        })))
     }
 
-    fn with_conn<T, F>(&self, f: F) -> Result<T, String>
+    async fn with_conn<T, F>(&self, f: F) -> Result<T, String>
     where
-        F: FnOnce(&Connection) -> Result<T, String>,
+        T: Send + 'static,
+        F: FnOnce(&Connection) -> Result<T, String> + Send + 'static,
     {
-        let mut inner = self.0.lock().map_err(|e| e.to_string())?;
+        // 异步等待数据库连接，只将实际的 SQLite 操作交给阻塞线程池。
+        let mut inner = Arc::clone(&self.0).lock_owned().await;
+        spawn_blocking(move || {
+            if !inner.enabled {
+                return Err("本地历史消息存储未启用".to_string());
+            }
 
-        if !inner.enabled {
-            return Err("本地历史消息存储未启用".to_string());
-        }
+            if inner.conn.is_none() {
+                let conn = open_db(inner.data_dir.clone()).map_err(|e| e.to_string())?;
+                inner.conn = Some(conn);
+                info!("SQLite 数据库懒加载初始化完成");
+            }
 
-        if inner.conn.is_none() {
-            let conn = open_db(inner.data_dir.clone()).map_err(|e| e.to_string())?;
-            inner.conn = Some(conn);
-            info!("SQLite 数据库懒加载初始化完成");
-        }
-
-        let conn = inner
-            .conn
-            .as_ref()
-            .ok_or_else(|| "无法获取数据库连接".to_string())?;
-
-        f(conn)
+            let conn = inner
+                .conn
+                .as_ref()
+                .ok_or_else(|| "无法获取数据库连接".to_string())?;
+            f(conn)
+        })
+        .await
+        .map_err(|e| e.to_string())?
     }
 }
 
@@ -330,30 +335,30 @@ fn repair_stored_forward(
 }
 
 #[tauri::command]
-pub fn db_repair_stored_forward(
-    state: State<DbState>,
+pub async fn db_repair_stored_forward(
+    state: State<'_, DbState>,
     self_id: String,
     message_id: String,
     chat_id: i64,
     chat_type: String,
     message: String,
 ) -> Result<Option<bool>, String> {
-    state.with_conn(|conn| {
+    state.with_conn(move |conn| {
         repair_stored_forward(conn, &self_id, &message_id, chat_id, &chat_type, &message)
             .map_err(|e| e.to_string())
-    })
+    }).await
 }
 
 /// 批量保存消息，并补全已有记录里尚未加载的合并转发。
 ///
 /// 返回实际插入的条数。
 #[tauri::command]
-pub fn db_save_messages(
-    state: State<DbState>,
+pub async fn db_save_messages(
+    state: State<'_, DbState>,
     self_id: String,
     messages: Vec<MsgRecord>,
 ) -> Result<usize, String> {
-    state.with_conn(|conn| {
+    state.with_conn(move |conn| {
         let now = chrono::Utc::now().timestamp_millis();
         let mut inserted = 0usize;
 
@@ -394,7 +399,7 @@ pub fn db_save_messages(
         debug!("成功保存 {} 条消息", inserted);
 
         Ok(inserted)
-    })
+    }).await
 }
 
 #[derive(Deserialize)]
@@ -420,15 +425,15 @@ pub struct HistoryImageUpdate {
 /// Updates an existing message and stores its validated image in the same transaction.
 /// Returns None if the message has yet to be saved, or Some(false) if the update is stale.
 #[tauri::command]
-pub fn db_refresh_image_url(
-    state: State<DbState>,
+pub async fn db_refresh_image_url(
+    state: State<'_, DbState>,
     self_id: String,
     update: HistoryImageUpdate,
 ) -> Result<Option<bool>, String> {
     let HistoryImageUpdate { message_id, chat_id, chat_type, segment_index, previous_url, url, cache } = update;
     let url_path = format!("$[{segment_index}].url");
     let type_path = format!("$[{segment_index}].type");
-    state.with_conn(|conn| {
+    state.with_conn(move |conn| {
         let tx = conn.unchecked_transaction().map_err(|e| e.to_string())?;
         let count = tx.execute(
             "UPDATE messages SET message = json_set(message, ?1, ?2)
@@ -446,18 +451,18 @@ pub fn db_refresh_image_url(
         }
         tx.commit().map_err(|e| e.to_string())?;
         Ok(Some(true))
-    })
+    }).await
 }
 
 /// 获取某会话最新 n 条消息（正序返回，revoked 消息不包含）
 #[tauri::command]
-pub fn db_get_latest(
-    state: State<DbState>,
+pub async fn db_get_latest(
+    state: State<'_, DbState>,
     self_id: String,
     chat_id: i64,
     n: i64,
 ) -> Result<Vec<MsgRecord>, String> {
-    state.with_conn(|conn| {
+    state.with_conn(move |conn| {
         let mut stmt = conn
             .prepare(
                 "SELECT message_id, chat_id, chat_type, sender_id, sender_name,
@@ -478,21 +483,21 @@ pub fn db_get_latest(
         // DESC 查询 → 翻转为正序（旧→新）
         list.reverse();
         Ok(list)
-    })
+    }).await
 }
 
 /// 获取锚点消息之前（更旧）的 n 条，不含锚点本身，正序返回
 ///
 /// 典型用途：上拉加载更多历史。
 #[tauri::command]
-pub fn db_get_before(
-    state: State<DbState>,
+pub async fn db_get_before(
+    state: State<'_, DbState>,
     self_id: String,
     chat_id: i64,
     message_id: String,
     n: i64,
 ) -> Result<Vec<MsgRecord>, String> {
-    state.with_conn(|conn| {
+    state.with_conn(move |conn| {
         let anchor = get_anchor(conn, &self_id, &message_id)
             .ok_or_else(|| format!("message_id '{}' not found in local db", message_id))?;
 
@@ -519,15 +524,15 @@ pub fn db_get_before(
 
         list.reverse();
         Ok(list)
-    })
+    }).await
 }
 
 /// 获取指定时间戳之前（更旧）的 n 条，不含时间更新于锚点之后的消息，正序返回。
 ///
 /// 典型用途：没有 seq/message_id 可用时，按 time 作为上拉历史锚点。
 #[tauri::command]
-pub fn db_get_before_by_time(
-    state: State<DbState>,
+pub async fn db_get_before_by_time(
+    state: State<'_, DbState>,
     self_id: String,
     chat_id: i64,
     before_time: i64,
@@ -537,7 +542,7 @@ pub fn db_get_before_by_time(
         return Ok(vec![]);
     }
 
-    state.with_conn(|conn| {
+    state.with_conn(move |conn| {
         let mut stmt = conn
             .prepare(
                 "SELECT message_id, chat_id, chat_type, sender_id, sender_name,
@@ -558,21 +563,21 @@ pub fn db_get_before_by_time(
 
         list.reverse();
         Ok(list)
-    })
+    }).await
 }
 
 /// 获取锚点消息之后（更新）的 n 条，不含锚点本身，正序返回
 ///
 /// 典型用途：跳转到指定消息后加载后续内容。
 #[tauri::command]
-pub fn db_get_after(
-    state: State<DbState>,
+pub async fn db_get_after(
+    state: State<'_, DbState>,
     self_id: String,
     chat_id: i64,
     message_id: String,
     n: i64,
 ) -> Result<Vec<MsgRecord>, String> {
-    state.with_conn(|conn| {
+    state.with_conn(move |conn| {
         let anchor = get_anchor(conn, &self_id, &message_id)
             .ok_or_else(|| format!("message_id '{}' not found in local db", message_id))?;
 
@@ -598,20 +603,20 @@ pub fn db_get_after(
             .collect();
 
         Ok(list)
-    })
+    }).await
 }
 
 /// 在指定会话中按关键词全文搜索消息（在 raw_message 中匹配）
 ///
 /// 返回匹配的消息列表，正序（旧→新）。
 #[tauri::command]
-pub fn db_search_messages(
-    state: State<DbState>,
+pub async fn db_search_messages(
+    state: State<'_, DbState>,
     self_id: String,
     chat_id: i64,
     query: String,
 ) -> Result<Vec<MsgRecord>, String> {
-    state.with_conn(|conn| {
+    state.with_conn(move |conn| {
         let pattern = format!("%{}%", query);
 
         let mut stmt = conn
@@ -632,19 +637,19 @@ pub fn db_search_messages(
             .collect();
 
         Ok(list)
-    })
+    }).await
 }
 
 /// 将某条消息标记为已撤回
 ///
 /// 返回是否命中（true = 找到并更新了该消息）。
 #[tauri::command]
-pub fn db_revoke_message(
-    state: State<DbState>,
+pub async fn db_revoke_message(
+    state: State<'_, DbState>,
     self_id: String,
     message_id: String,
 ) -> Result<bool, String> {
-    state.with_conn(|conn| {
+    state.with_conn(move |conn| {
         let n = conn
             .execute(
                 "UPDATE messages SET revoked = 1
@@ -653,7 +658,7 @@ pub fn db_revoke_message(
             )
             .map_err(|e| e.to_string())?;
         Ok(n > 0)
-    })
+    }).await
 }
 
 /// 存储统计结果
@@ -672,12 +677,12 @@ pub struct DbStats {
 
 /// 获取当前账号的消息存储统计信息
 #[tauri::command]
-pub fn db_get_stats(
-    state: State<DbState>,
+pub async fn db_get_stats(
+    state: State<'_, DbState>,
     app_handle: tauri::AppHandle,
     self_id: String,
 ) -> Result<DbStats, String> {
-    state.with_conn(|conn| {
+    state.with_conn(move |conn| {
         let total: i64 = conn
             .query_row(
                 "SELECT COUNT(*) FROM messages WHERE self_id = ?1 AND revoked = 0",
@@ -708,7 +713,7 @@ pub fn db_get_stats(
             image_cache_bytes,
             db_size_bytes: db_size,
         })
-    })
+    }).await
 }
 
 /// 已缓存图片（返回给前端用于展示）
@@ -746,14 +751,14 @@ pub struct DbClearImagesResult {
 ///
 /// `data` 为 base64 编码的原始图片字节，后端将解码后以 BLOB 形式加密存储。
 #[tauri::command]
-pub fn db_cache_image(
-    state: State<DbState>,
+pub async fn db_cache_image(
+    state: State<'_, DbState>,
     self_id: String,
     url_hash: String,
     mime_type: String,
     data: String,
 ) -> Result<(), String> {
-    state.with_conn(|conn| cache_image(conn, &self_id, &url_hash, &mime_type, &data))
+    state.with_conn(move |conn| cache_image(conn, &self_id, &url_hash, &mime_type, &data)).await
 }
 
 fn cache_image(
@@ -788,12 +793,12 @@ fn cache_image(
 ///
 /// 返回 `CachedImage`（含 MIME 类型和 base64 编码数据），若未缓存则返回 `None`。
 #[tauri::command]
-pub fn db_get_image(
-    state: State<DbState>,
+pub async fn db_get_image(
+    state: State<'_, DbState>,
     self_id: String,
     url_hash: String,
 ) -> Result<Option<CachedImage>, String> {
-    state.with_conn(|conn| {
+    state.with_conn(move |conn| {
         let result: rusqlite::Result<(String, Vec<u8>)> = conn.query_row(
             "SELECT mime_type, data FROM images WHERE self_id = ?1 AND url_hash = ?2",
             params![self_id, url_hash],
@@ -807,19 +812,19 @@ pub fn db_get_image(
             Err(rusqlite::Error::QueryReturnedNoRows) => Ok(None),
             Err(e) => Err(e.to_string()),
         }
-    })
+    }).await
 }
 
 /// 清理当前账号的图片缓存
 ///
 /// 返回实际删除的图片条数。
 #[tauri::command]
-pub fn db_clear_images(
-    state: State<DbState>,
+pub async fn db_clear_images(
+    state: State<'_, DbState>,
     app_handle: AppHandle,
     self_id: String,
 ) -> Result<DbClearImagesResult, String> {
-    state.with_conn(|conn| {
+    state.with_conn(move |conn| {
         let batch_size = 500i64;
         let total: i64 = conn
             .query_row(
@@ -827,7 +832,7 @@ pub fn db_clear_images(
                 params![self_id],
                 |r| r.get(0),
             )
-            .unwrap_or(0);
+            .map_err(|e| e.to_string())?;
 
         let _ = app_handle.emit(
             "db:clearImagesProgress",
@@ -901,7 +906,7 @@ pub fn db_clear_images(
             deleted,
             batches,
         })
-    })
+    }).await
 }
 
 // ── 内部工具 ─────────────────────────────────────────────────

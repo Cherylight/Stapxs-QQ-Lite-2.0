@@ -452,7 +452,7 @@
 </template>
 
 <script lang="ts" setup>
-    import { ref, watch, markRaw } from 'vue'
+    import { ref, watch, markRaw, reactive } from 'vue'
     import { PopInfo, PopType } from '@renderer/function/base'
     import { runASWEvent as save, checkDefault, runAS } from '@renderer/function/option'
     import { i18n } from '@renderer/main'
@@ -472,7 +472,6 @@
     defineOptions({ name: 'ViewOptFunction' })
 
     const dbStats = ref<{ totalMessages: number; imageCount: number; imageCacheBytes: number; dbSizeBytes: number } | null>(null)
-    const clearImageProgressText = ref('')
 
     watch(() => authStore.loginInfo.uin, (uin) => {
         if (uin && settingsStore.sysConfig.enable_local_history) {
@@ -552,16 +551,14 @@
             button: [
                 {
                     text: $t('确认'),
-                    fun: async() =>  {
+                    fun: async () => {
                         uiStore.popBoxList.shift()
 
-                        const progressPop = {
+                        const progressPop = reactive({
                             title: $t('提醒'),
                             html: `<span>${$t('正在清理图片缓存 0/0（0%）')}</span>`,
                             allowClose: false
-                        }
-
-                        clearImageProgressText.value = $t('正在清理图片缓存 0/0（0%）')
+                        })
                         uiStore.popBoxList.push(progressPop)
 
                         const result = await dbClearImages(selfId, (progress) => {
@@ -570,22 +567,23 @@
                                 total: progress.total,
                                 percent: progress.progress.toFixed(1),
                             })
-                            clearImageProgressText.value = text
                             progressPop.html = `<span>${text}</span>`
                         })
 
-                        if (uiStore.popBoxList.length > 0) {
-                            uiStore.popBoxList.shift()
-                        }
+                        const progressIndex = uiStore.popBoxList.indexOf(progressPop)
+                        if (progressIndex >= 0) uiStore.popBoxList.splice(progressIndex, 1)
 
-                        new PopInfo().add(
-                            PopType.INFO,
-                            $t('图片缓存清理完成，共删除 {count} 项（{batches} 批）。', {
-                                count: result.deleted,
-                                batches: result.batches,
-                            }),
-                        )
-                        clearImageProgressText.value = ''
+                        if (result) {
+                            new PopInfo().add(
+                                PopType.INFO,
+                                $t('图片缓存清理完成，共删除 {count} 项（{batches} 批）。', {
+                                    count: result.deleted,
+                                    batches: result.batches,
+                                }),
+                            )
+                        } else {
+                            new PopInfo().add(PopType.ERR, $t('图片缓存清理失败'))
+                        }
                         loadDbStats()
                     },
                 },

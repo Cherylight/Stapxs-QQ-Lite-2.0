@@ -1697,6 +1697,9 @@ msgstr ""
 msgid "图标"
 msgstr ""
 
+msgid "图片缓存清理失败"
+msgstr "图片缓存清理失败"
+
 msgid "图片缓存清理完成，共删除 {count} 项（{batches} 批）。"
 msgstr ""
 

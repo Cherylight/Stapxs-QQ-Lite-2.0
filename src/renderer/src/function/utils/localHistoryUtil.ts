@@ -463,37 +463,28 @@ export interface DbClearImagesResult {
 export async function dbClearImages(
     selfId: string | number,
     onProgress?: (progress: DbClearImagesProgress) => void,
-): Promise<DbClearImagesResult> {
-    if (!isTauriHistoryAvailable()) {
-        return { total: 0, deleted: 0, batches: 0 }
-    }
+): Promise<DbClearImagesResult | null> {
+    if (!isTauriHistoryAvailable()) return null
 
-    let unlisten: undefined | (() => void | Promise<void>)
-    if (onProgress && backend.type === 'tauri') {
-        const { listen } = await import('@tauri-apps/api/event')
-        unlisten = await listen<DbClearImagesProgress>('db:clearImagesProgress', (event) => {
-            const payload = event.payload
-            if (!payload) return
-            if (String(payload.selfId) !== String(selfId)) return
-            onProgress(payload)
-        })
-    }
-
+    let unlisten: (() => void) | undefined
     try {
-        const result = await callDb(
-            selfId,
-            'db:clearImages',
-            {},
-            { total: 0, deleted: 0, batches: 0 },
-            '[LocalHistory] dbClearImages 失败',
-        )
-        return {
-            total: Number(result?.total ?? 0),
-            deleted: Number(result?.deleted ?? 0),
-            batches: Number(result?.batches ?? 0),
+        if (onProgress) {
+            const { listen } = await import('@tauri-apps/api/event')
+            unlisten = await listen<DbClearImagesProgress>('db:clearImagesProgress', ({ payload }) => {
+                if (payload?.selfId === String(selfId)) onProgress(payload)
+            })
         }
+
+        return await backend.call(undefined, 'db:clearImages', true, { selfId: String(selfId) }) ?? null
+    } catch (error) {
+        logger.error(error as Error, '[LocalHistory] dbClearImages 失败')
+        return null
     } finally {
-        if (unlisten) await unlisten()
+        try {
+            await unlisten?.()
+        } catch (error) {
+            logger.error(error as Error, '[LocalHistory] 解除图片清理进度监听失败')
+        }
     }
 }
 
