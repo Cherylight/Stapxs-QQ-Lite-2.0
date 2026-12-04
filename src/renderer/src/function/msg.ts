@@ -1766,7 +1766,7 @@ function saveUser(msg: { [key: string]: any }, type: string) {
             parent: 'account',
             id: 'userList',
             action: 'label',
-            value: app.config.globalProperties.$t('用户列表（{count}）', {
+            value: app.config.globalProperties.$t('联系人（{count}）', {
                 count: contactStore.userList.length,
             }),
         })
@@ -2764,6 +2764,7 @@ export function resetRimtime(resetAll = false) {
         const contactStore = useContactStore()
         contactStore.userList = reactive([])
         contactStore.showList = reactive([])
+        contactStore.expandedGroupIds.clear()
         contactStore.systemNoticesList = reactive([])
         contactStore.baseOnMsgList = reactive(new Map())
         contactStore.onMsgList = reactive([])
