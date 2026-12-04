@@ -4,7 +4,7 @@ const ROOT = '[data-web-chat-touch]'
 const ROW = '[data-chat-touch-move]'
 const MENU = '[data-chat-touch-menu]'
 const NATIVE = 'a[href],button,input,textarea,select,label,[role="button"],[contenteditable]:not([contenteditable="false"]),video,audio'
-const TEXT = '.msg-text,.msg-md'
+const MEDIA = 'button[data-chat-touch-media]'
 const SLOP = 10
 
 type Owner = 'back' | 'reply' | 'menu' | 'native'
@@ -119,6 +119,7 @@ function bindWebChatTouch(root: HTMLElement) {
         target: HTMLElement
         control: WebChatTouchGesture
         row: HTMLElement | null
+        messageGesture: boolean
         timer?: ReturnType<typeof setTimeout>
         visual?: { el: HTMLElement, end: () => void, scroll: HTMLElement | null, overflow: string, selectionShield: HTMLElement | null }
     } | null = null
@@ -178,13 +179,20 @@ function bindWebChatTouch(root: HTMLElement) {
         const position = point(touch)
         const row = target.closest<HTMLElement>(ROW)
         const menu = target.closest<HTMLElement>(MENU)
-        const excluded = Boolean(target.closest(NATIVE)) || selectionActive() || position.x < 24
+        const canReply = Boolean(row?.hasAttribute('data-chat-touch-reply'))
+        const nativeControl = target.closest(NATIVE)
+        // Image buttons still handle tap/keyboard activation; their horizontal touch drag belongs to the row.
+        const replyMedia = nativeControl?.matches(MEDIA) && canReply && row?.contains(nativeControl)
+        const excluded = Boolean(nativeControl && !replyMedia) || selectionActive() || position.x < 24
         const candidate = excluded ? null
-            : webChatCandidate(position.x, root.getBoundingClientRect().left, Boolean(row?.hasAttribute('data-chat-touch-reply')))
-        active = { id: touch.identifier, target, control: new WebChatTouchGesture(position, candidate), row }
+            : webChatCandidate(position.x, root.getBoundingClientRect().left, canReply)
+        active = {
+            id: touch.identifier, target, control: new WebChatTouchGesture(position, candidate),
+            row, messageGesture: !excluded && Boolean(menu),
+        }
         if (excluded) active.control.owner = 'native'
         remember(position)
-        if (!excluded && menu && menus.has(menu) && !target.closest(TEXT)) {
+        if (!excluded && menu && menus.has(menu)) {
             const started = active
             started.timer = setTimeout(() => {
                 started.timer = undefined
@@ -271,12 +279,13 @@ function bindWebChatTouch(root: HTMLElement) {
     }, capture)
 
     root.addEventListener('selectstart', event => {
-        if (active?.visual || active?.control.owner === 'menu') block(event)
+        const target = event.target as HTMLElement | null
+        if (active?.visual || (active?.messageGesture && target?.closest?.(MENU) === active.target.closest(MENU))) block(event)
     }, capture)
     root.addEventListener('contextmenu', event => {
         const target = event.target as HTMLElement | null
         if (!target?.closest(MENU) || !nativeEvent(event)) return
-        // Preserve the browser's default action on text/controls, but never run the mouse directive too.
+        // Native controls keep the browser's default action without also opening the app menu.
         if (active?.visual || active?.timer !== undefined || active?.control.owner === 'menu'
             || (recent && recent.until >= Date.now() && (recent.moved || recent.menu))) block(event)
         else event.stopImmediatePropagation()
