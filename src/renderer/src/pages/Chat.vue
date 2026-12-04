@@ -70,7 +70,7 @@
             <span>{{ $t('加载中') }}</span>
         </div>
         <!-- 消息显示区 -->
-        <div id="msgPan" ref="msgPan" class="chat"
+        <div id="msgPan" ref="msgPan" class="chat" data-chat-touch-content
             @scroll="chatScroll($event, details[3].open)">
             <template v-if="!details[3].open">
                 <div v-if="!uiStore.canLoadHistory" class="note note-nomsg">

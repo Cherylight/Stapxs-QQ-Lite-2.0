@@ -2091,3 +2091,20 @@ textarea:focus {
         transform: translateX(calc(-100% + 2.35rem));
     }
 }
+
+/* Apply before a touch begins, including over lists and content teleported to body. */
+@media (pointer: coarse) {
+    html[data-web-touch-select-guard],
+    html[data-web-touch-select-guard] :where(*) {
+        -webkit-user-select: none !important;
+        user-select: none !important;
+        -webkit-touch-callout: none !important;
+    }
+
+    html[data-web-touch-select-guard] :is(input, textarea, [contenteditable]:not([contenteditable="false"])),
+    html[data-web-touch-select-guard] [contenteditable]:not([contenteditable="false"]) :where(*) {
+        -webkit-user-select: text !important;
+        user-select: text !important;
+        -webkit-touch-callout: initial !important;
+    }
+}

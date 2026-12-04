@@ -881,6 +881,7 @@ onMounted(() => {
     // 页面加载完成后
     window.onload = async () => {
         await backend.init() // Desktop：初始化客户端功能
+        document.documentElement.toggleAttribute('data-web-touch-select-guard', backend.isWeb())
 
         if(import.meta.env.DEV) {
             // eslint-disable-next-line
