@@ -7,13 +7,16 @@ import {
 
 const pt = (x, y = 0) => ({ x, y })
 
-test('the full content area can go back but the browser edge stays native', () => {
-    assert.equal(webChatCandidate(15, 0, true, true), null)
-    assert.equal(webChatCandidate(35, 0, true, true), 'back-reply')
-    assert.equal(webChatCandidate(300, 0, true, true), 'back-reply')
-    assert.equal(webChatCandidate(300, 0, true, false), 'back')
-    assert.equal(webChatCandidate(300, 0, false, false), null)
-    assert.equal(webChatCandidate(35, 0, false, false), 'back')
+test('zones use the content bounds and leave the browser left edge native', () => {
+    const content = { left: 40, width: 300, hasInfo: true }
+    assert.equal(webChatCandidate(15, 0, content, true), null)
+    assert.equal(webChatCandidate(100, 0, content, true), 'back-reply')
+    assert.equal(webChatCandidate(309, 0, content, false), 'back')
+    assert.equal(webChatCandidate(310, 0, content, true), 'info')
+    assert.equal(webChatCandidate(330, 0, content, false), 'info')
+    assert.equal(webChatCandidate(330, 0, { ...content, hasInfo: false }, false), 'back')
+    assert.equal(webChatCandidate(300, 0, null, false), null)
+    assert.equal(webChatCandidate(35, 0, null, false), 'back')
 })
 
 test('movement invalidates long-press irreversibly, including a diagonal or reversal', () => {
@@ -67,11 +70,11 @@ class Surface {
     }
 }
 
-function fixture(t, { text = false, media = false, nativeControl = null, reply = true } = {}) {
+function fixture(t, { text = false, media = false, nativeControl = null, reply = true, info = true } = {}) {
     t.mock.timers.enable({ apis: ['setTimeout', 'Date'] })
     const root = new Surface(null, [], ['data-web-chat-touch'])
     const doc = new Surface()
-    const content = new Surface(root, [], ['data-chat-touch-content'])
+    const content = new Surface(root, [], ['data-chat-touch-content', ...(info ? ['data-chat-touch-info'] : [])])
     const row = new Surface(content, ['.message'], ['data-chat-touch-menu'])
     const swipe = new Surface(row, [], ['data-chat-touch-move', ...(reply ? ['data-chat-touch-reply'] : [])])
     const control = media || nativeControl
@@ -153,27 +156,66 @@ test('right swipes from rows, blank chat content, and the app edge navigate once
 
 test('a right swipe near the right side can commit before reaching the screen edge', t => {
     const f = fixture(t)
-    f.fire('touchstart', 345)
-    f.fire('touchmove', 378)
-    f.fire('touchend', 378)
+    f.fire('touchstart', 320)
+    f.fire('touchmove', 375)
+    f.fire('touchend', 375)
     assert.deepEqual(f.root.events, ['v-move-right'])
 })
 
-test('a small left lead-in yields to right return without keeping reply visuals', t => {
+test('a short claimed left drag cancels on reversal instead of becoming Back', t => {
     const f = fixture(t, { media: true })
     f.fire('touchstart', 200)
     assert.equal(f.fire('touchmove', 185).prevented, true)
-    assert.deepEqual(f.visual, [-15])
-    f.fire('touchmove', 240)
-    assert.equal(f.replyEnds(), 1)
-    assert.deepEqual(f.visual, [-15, 40])
     f.fire('touchmove', 335)
+    assert.deepEqual(f.visual, [-15, -0])
     t.mock.timers.tick(500)
     f.fire('touchend', 335)
-    assert.deepEqual(f.root.events, ['v-move-right'])
+    assert.equal(f.replyEnds(), 1)
+    assert.deepEqual(f.root.events, [])
     assert.deepEqual(f.swipe.events, [])
     assert.equal(f.menu(), 0)
     assert.equal(f.root.fire('click', { target: f.control, pointerType: 'touch' }).prevented, true)
+})
+
+test('rightmost 10% opens info from either a message or blank space, never quoting', t => {
+    const f = fixture(t, { media: true })
+    for (const target of [f.target, f.content]) {
+        f.fire('touchstart', 324, 0, { target })
+        assert.equal(f.fire('touchmove', 250, 0, { target }).prevented, true)
+        t.mock.timers.tick(500)
+        f.fire('touchend', 250, 0, { target })
+    }
+    assert.deepEqual(f.root.events, ['v-chat-touch-info', 'v-chat-touch-info'])
+    assert.deepEqual(f.swipe.events, [])
+    assert.deepEqual(f.visual, [])
+    assert.equal(f.menu(), 0)
+    assert.equal(f.root.fire('click', { target: f.content, pointerType: 'touch' }).prevented, true)
+})
+
+test('no action for a wrong direction, canceled or short profile drag, or a reversal from blank content', t => {
+    const f = fixture(t)
+    for (const [start, moves] of [[330, [380, 250]], [330, [310]], [330, [260, 380]], [180, [165, 325]]]) {
+        f.fire('touchstart', start, 0, { target: f.content })
+        for (const x of moves) f.fire('touchmove', x, 0, { target: f.content })
+        f.fire('touchend', moves.at(-1), 0, { target: f.content })
+    }
+    f.fire('touchstart', 330)
+    assert.equal(f.fire('touchmove', 335, 50).prevented, undefined)
+    f.fire('touchend', 335, 50)
+    f.fire('touchstart', 330)
+    f.fire('touchmove', 260)
+    f.doc.fire('touchcancel', {})
+    f.fire('touchend', 260)
+    assert.deepEqual(f.root.events, [])
+    assert.deepEqual(f.swipe.events, [])
+})
+
+test('overlay content without a profile action retains its existing right-swipe return', t => {
+    const f = fixture(t, { info: false, reply: false })
+    f.fire('touchstart', 335)
+    f.fire('touchmove', 375)
+    f.fire('touchend', 375)
+    assert.deepEqual(f.root.events, ['v-move-right'])
 })
 
 test('a deliberate left drag never becomes back, and claimed Back never becomes reply', t => {

@@ -8,10 +8,12 @@ const EDITOR_OR_PLAYER = 'input,textarea,select,[contenteditable]:not([contented
 const ACTION = 'a[href],button,label,[role="button"]'
 const MEDIA = 'button[data-chat-touch-media]'
 const SLOP = 10
-const SMALL_LEFT = 24
+const INFO_ZONE_START = 0.9
+const INFO_SWIPE_DISTANCE = 48
 
-type Owner = 'back' | 'reply' | 'menu' | 'native'
-type Candidate = 'back' | 'reply' | 'back-reply' | null
+type Owner = 'back' | 'reply' | 'info' | 'menu' | 'native'
+type Candidate = 'back' | 'reply' | 'back-reply' | 'info' | null
+type ContentBounds = { left: number, width: number, hasInfo: boolean }
 type Point = { x: number, y: number }
 type MoveOptions = {
     beforeHook?: (el: HTMLElement) => void
@@ -24,18 +26,20 @@ type MoveOptions = {
 type Distance = { value: number, type: 'px' | '%' }
 type MenuData = { x: number, y: number, target: HTMLElement }
 
-export function webChatCandidate(x: number, panelLeft: number, inContent: boolean, hasReply: boolean): Candidate {
+export function webChatCandidate(
+    x: number, panelLeft: number, content: ContentBounds | null, hasReply: boolean,
+): Candidate {
     // Do not compete with a browser's screen-edge navigation.
     if (x < 24) return null
-    const hasBack = inContent || (x >= panelLeft && x < panelLeft + 48)
+    if (content?.hasInfo && content.width > 0 && x >= content.left + content.width * INFO_ZONE_START) return 'info'
+    const hasBack = content !== null || (x >= panelLeft && x < panelLeft + 48)
     return hasBack ? (hasReply ? 'back-reply' : 'back') : hasReply ? 'reply' : null
 }
 
-/** A short left lead-in may yield to Back; a deliberate reply drag cannot. */
+/** Once a direction owns a gesture, reversing can cancel it but cannot trigger another action. */
 export class WebChatTouchGesture {
     owner: Owner | null = null
     moved = false
-    private maxLeft = 0
 
     readonly start: Point
     readonly candidate: Candidate
@@ -46,24 +50,18 @@ export class WebChatTouchGesture {
     }
 
     move(point: Point) {
+        if (this.owner !== null) return
         const dx = point.x - this.start.x
         const dy = point.y - this.start.y
-        if (this.owner !== null && this.owner !== 'reply') return
-        this.maxLeft = Math.max(this.maxLeft, -dx)
         if (Math.max(Math.abs(dx), Math.abs(dy)) < SLOP) return
         this.moved = true
 
         const hasBack = this.candidate === 'back' || this.candidate === 'back-reply'
         const hasReply = this.candidate === 'reply' || this.candidate === 'back-reply'
-        if (this.owner === 'reply') {
-            if (hasBack && this.maxLeft < SMALL_LEFT && dx >= SLOP && dx >= 2 * Math.abs(dy)) this.owner = 'back'
-            return
-        }
         if (Math.abs(dy) >= Math.abs(dx)) this.owner = 'native'
         else if (Math.abs(dx) >= 2 * Math.abs(dy)) {
             if (dx > 0) this.owner = hasBack ? 'back' : 'native'
-            else if (hasReply) this.owner = 'reply'
-            else if (!hasBack || this.maxLeft >= SMALL_LEFT) this.owner = 'native'
+            else this.owner = this.candidate === 'info' ? 'info' : hasReply ? 'reply' : 'native'
         }
     }
 
@@ -75,7 +73,7 @@ export class WebChatTouchGesture {
 
     distance(point: Point) {
         const dx = point.x - this.start.x
-        return this.owner === 'back' ? Math.max(0, dx) : this.owner === 'reply' ? Math.min(0, dx) : 0
+        return this.owner === 'back' ? Math.max(0, dx) : (this.owner === 'reply' || this.owner === 'info') ? Math.min(0, dx) : 0
     }
 
     commits(point: Point, threshold: number) {
@@ -198,13 +196,17 @@ function bindWebChatTouch(root: HTMLElement) {
         const row = target.closest<HTMLElement>(ROW)
         const menu = target.closest<HTMLElement>(MENU)
         const content = target.closest(CONTENT)
+        const bounds = content?.getBoundingClientRect()
+        const contentBounds = content && bounds
+            ? { left: bounds.left, width: bounds.width, hasInfo: content.hasAttribute('data-chat-touch-info') }
+            : null
         const action = target.closest(ACTION)
         const replyRow = Boolean(row?.hasAttribute('data-chat-touch-reply'))
         const replyMedia = action?.matches(MEDIA) && replyRow && row?.contains(action)
         const canUseMessage = !action || Boolean(replyMedia)
         const excluded = Boolean(target.closest(EDITOR_OR_PLAYER)) || selectionActive() || position.x < 24
         const candidate = excluded ? null
-            : webChatCandidate(position.x, root.getBoundingClientRect().left, Boolean(content), replyRow && canUseMessage)
+            : webChatCandidate(position.x, root.getBoundingClientRect().left, contentBounds, replyRow && canUseMessage)
         active = {
             id: touch.identifier, target, control: new WebChatTouchGesture(position, candidate),
             row, messageGesture: !excluded && canUseMessage && Boolean(menu),
@@ -243,6 +245,11 @@ function bindWebChatTouch(root: HTMLElement) {
         control.move(position)
         if (control.moved) clearTimer()
         remember(position)
+        if (control.owner === 'info') {
+            if (event.cancelable) block(event)
+            else control.owner = 'native'
+            return
+        }
         if (control.owner !== 'back' && control.owner !== 'reply') return
         const el = control.owner === 'back' ? root : active.row
         const options = el && moves.get(el)?.()
@@ -252,8 +259,6 @@ function bindWebChatTouch(root: HTMLElement) {
             return
         }
         block(event)
-        // If Back supersedes the small left lead-in, snap the reply row back before moving the panel.
-        if (active.visual && active.visual.el !== el) endVisual()
         if (!active.visual) {
             const scroll = control.owner === 'back' ? root.querySelector<HTMLElement>(':scope > .chat') : null
             const overflow = scroll?.style.overflowY ?? ''
@@ -274,6 +279,13 @@ function bindWebChatTouch(root: HTMLElement) {
         const { control, visual, target } = active
         const position = point(touch)
         remember(position)
+        if (control.owner === 'info') {
+            const commit = root.contains(target) && control.commits(position, INFO_SWIPE_DISTANCE)
+            block(event)
+            cancel()
+            if (commit) root.dispatchEvent(new CustomEvent('v-chat-touch-info'))
+            return
+        }
         const el = visual?.el
         let threshold = el ? px(moves.get(el)?.().moveCondition?.minMove, el) : 0
         if (control.owner === 'back' && threshold > 0) {
