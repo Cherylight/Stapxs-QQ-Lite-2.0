@@ -874,3 +874,11 @@ span.user-title.robot {
         min-width: 50vw;
     }
 }
+
+/* Only while a Web chat drag has been claimed; normal text selection stays enabled. */
+[data-web-chat-touch] .message.web-chat-touch-active,
+[data-web-chat-touch] .message.web-chat-touch-active * {
+    -webkit-user-select: none;
+    user-select: none;
+    -webkit-touch-callout: none;
+}

@@ -12,6 +12,7 @@
 <template>
     <div :id="(idPrefix ?? 'chat-') + data.message_id"
         ref="msgMain"
+        data-chat-touch-menu
         v-menu.prevent="event => $emit('showMenu', event, data)"
         :class="[
             'message', type ?? '',
@@ -26,7 +27,7 @@
         :data-time="data.time"
         @mouseleave="hiddenUserInfo">
         <template v-if="type != 'body'">
-            <img v-menu.prevent="event => $emit('showMenu', event, data)"
+            <img data-chat-touch-menu v-menu.prevent="event => $emit('showMenu', event, data)"
                 v-user-tooltip="() => getUserById(data.sender.user_id)"
                 name="avatar"
                 :src="getUserAvatar(data.sender.user_id, chatStore.chatInfo.show.type === 'user' ? authStore.jsonMap : undefined)"
@@ -66,6 +67,8 @@
                 </a>
             </header>
             <div v-move="moveOptions"
+                data-chat-touch-move
+                :data-chat-touch-reply="type === undefined ? '' : undefined"
                 @v-move-left.prevent="$emit('leftMove', data)"
                 @v-move-right.prevent="$emit('rightMove', data)">
                 <!-- 消息体 -->

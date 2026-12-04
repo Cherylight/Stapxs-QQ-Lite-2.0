@@ -13,6 +13,8 @@
     <div id="chat-pan"
         ref="chatPan"
         v-move="chatMoveOptions"
+        v-web-chat-touch="backend.type === 'web' ? chat.show.type + ':' + chat.show.id + ':' + tags.openChatInfo + ':' + details[3].open : null"
+        :data-web-chat-touch="backend.type === 'web' ? '' : undefined"
         :class="'chat-pan' +
             (uiStore.openSideBar ? ' open' : '') +
             (['linux', 'win32'].includes(backend.platform ?? '') ? ' withBar' : '')"
@@ -600,6 +602,7 @@ import {
     useTemplateRef,
 } from 'vue'
 import { v4 as uuid } from 'uuid'
+import { vWebChatTouch } from '@renderer/function/utils/webChatTouch'
 import {
 	scrollToMsg,
     registerChatScrollJumpHandler,
