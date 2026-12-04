@@ -42,6 +42,7 @@ class Surface {
     style = { overflowY: '' }
     callbacks = new Map()
     events = []
+    eventDetails = []
     tags = new Set()
     attrs = new Set()
     classList = {
@@ -61,7 +62,7 @@ class Surface {
     getBoundingClientRect() { return { width: 360, left: 0 } }
     querySelector() { return this.scroll }
     addEventListener(name, fn, opts) { this.callbacks.set(name, { fn, opts }) }
-    dispatchEvent(evt) { this.events.push(evt.type) }
+    dispatchEvent(evt) { this.events.push(evt.type); this.eventDetails.push(evt.detail) }
     fire(name, attrs) {
         const event = { cancelable: true, preventDefault() { this.prevented = true }, stopImmediatePropagation() { this.stopped = true }, ...attrs }
         const record = this.callbacks.get(name)
@@ -185,7 +186,11 @@ test('rightmost 10% opens info from either a message or blank space, never quoti
         t.mock.timers.tick(500)
         f.fire('touchend', 250, 0, { target })
     }
-    assert.deepEqual(f.root.events, ['v-chat-touch-info', 'v-chat-touch-info'])
+    assert.deepEqual(f.root.events, [
+        'v-chat-touch-info-move', 'v-chat-touch-info-end',
+        'v-chat-touch-info-move', 'v-chat-touch-info-end',
+    ])
+    assert.deepEqual(f.root.eventDetails, [286, true, 286, true])
     assert.deepEqual(f.swipe.events, [])
     assert.deepEqual(f.visual, [])
     assert.equal(f.menu(), 0)
@@ -206,8 +211,37 @@ test('no action for a wrong direction, canceled or short profile drag, or a reve
     f.fire('touchmove', 260)
     f.doc.fire('touchcancel', {})
     f.fire('touchend', 260)
-    assert.deepEqual(f.root.events, [])
+    const ends = f.root.eventDetails.filter((_, index) => f.root.events[index] === 'v-chat-touch-info-end')
+    assert.deepEqual(ends, [false, false, false])
     assert.deepEqual(f.swipe.events, [])
+})
+
+test('profile follows both directions and can throw back past the distance threshold', t => {
+    const f = fixture(t)
+    f.fire('touchstart', 345)
+    f.fire('touchmove', 250)
+    f.fire('touchmove', 200)
+    t.mock.timers.tick(600)
+    f.fire('touchmove', 255)
+    assert.deepEqual(f.root.events, Array(3).fill('v-chat-touch-info-move'))
+    assert.deepEqual(f.root.eventDetails, [265, 215, 270])
+    f.fire('touchend', 255)
+    assert.equal(f.root.events.at(-1), 'v-chat-touch-info-end')
+    assert.equal(f.root.eventDetails.at(-1), false)
+})
+
+test('profile waits indefinitely for release and can resume dragging left after reversing', t => {
+    const f = fixture(t)
+    f.fire('touchstart', 345)
+    f.fire('touchmove', 245)
+    f.fire('touchmove', 295)
+    f.fire('touchmove', 195)
+    f.fire('touchmove', 201) // A small adjustment does not count as changing your mind.
+    t.mock.timers.tick(900)
+    assert.equal(f.root.events.at(-1), 'v-chat-touch-info-move')
+    assert.equal(f.menu(), 0)
+    f.fire('touchend', 201)
+    assert.equal(f.root.eventDetails.at(-1), true)
 })
 
 test('overlay content without a profile action retains its existing right-swipe return', t => {

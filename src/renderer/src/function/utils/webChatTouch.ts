@@ -15,6 +15,19 @@ type Owner = 'back' | 'reply' | 'info' | 'menu' | 'native'
 type Candidate = 'back' | 'reply' | 'back-reply' | 'info' | null
 type ContentBounds = { left: number, width: number, hasInfo: boolean }
 type Point = { x: number, y: number }
+type InfoDrag = { width: number, turnX: number, returning: boolean }
+
+// A clear rightward retreat cancels even if the panel is still past the open threshold.
+function trackInfoDirection(drag: InfoDrag, x: number) {
+    const direction = drag.returning ? -1 : 1
+    const retreat = (x - drag.turnX) * direction
+    if (retreat < 0) drag.turnX = x
+    else if (retreat >= 24) {
+        drag.returning = !drag.returning
+        drag.turnX = x
+    }
+}
+
 type MoveOptions = {
     beforeHook?: (el: HTMLElement) => void
     moveHook?: (el: HTMLElement, move: number) => void
@@ -133,6 +146,7 @@ function bindWebChatTouch(root: HTMLElement) {
         control: WebChatTouchGesture
         row: HTMLElement | null
         messageGesture: boolean
+        info?: InfoDrag
         timer?: ReturnType<typeof setTimeout>
         visual?: { el: HTMLElement, end: () => void, scroll: HTMLElement | null, overflow: string, selectionShield: HTMLElement | null }
     } | null = null
@@ -163,10 +177,16 @@ function bindWebChatTouch(root: HTMLElement) {
         visual.end()
         if (visual.scroll) visual.scroll.style.overflowY = visual.overflow
     }
+    const finishInfo = (commit: boolean) => {
+        if (!active?.info) return
+        active.info = undefined
+        root.dispatchEvent(new CustomEvent('v-chat-touch-info-end', { detail: commit }))
+    }
     const cancel = (element?: HTMLElement) => {
         if (!active || (element && !element.contains(active.target) && active.visual?.el !== element)) return
         clearTimer()
         endVisual()
+        finishInfo(false)
         active = null
     }
     const selectionActive = () => {
@@ -246,8 +266,15 @@ function bindWebChatTouch(root: HTMLElement) {
         if (control.moved) clearTimer()
         remember(position)
         if (control.owner === 'info') {
-            if (event.cancelable) block(event)
-            else control.owner = 'native'
+            if (!event.cancelable) {
+                cancel()
+                return
+            }
+            block(event)
+            const drag = active.info ??= { width: root.getBoundingClientRect().width, turnX: position.x, returning: false }
+            trackInfoDirection(drag, position.x)
+            const offset = Math.max(0, drag.width + control.distance(position))
+            root.dispatchEvent(new CustomEvent('v-chat-touch-info-move', { detail: offset }))
             return
         }
         if (control.owner !== 'back' && control.owner !== 'reply') return
@@ -276,14 +303,16 @@ function bindWebChatTouch(root: HTMLElement) {
         if (!active) return
         const touch = Array.from(event.changedTouches).find(t => t.identifier === active?.id)
         if (!touch) return
-        const { control, visual, target } = active
+        const { control, visual, target, info } = active
         const position = point(touch)
         remember(position)
         if (control.owner === 'info') {
-            const commit = root.contains(target) && control.commits(position, INFO_SWIPE_DISTANCE)
+            if (info) trackInfoDirection(info, position.x)
+            const commit = Boolean(info && !info.returning && root.contains(target)
+                && control.commits(position, INFO_SWIPE_DISTANCE))
             block(event)
+            finishInfo(commit)
             cancel()
-            if (commit) root.dispatchEvent(new CustomEvent('v-chat-touch-info'))
             return
         }
         const el = visual?.el
@@ -318,13 +347,13 @@ function bindWebChatTouch(root: HTMLElement) {
 
     root.addEventListener('selectstart', event => {
         const target = event.target as HTMLElement | null
-        if (active?.visual || (active?.messageGesture && target?.closest?.(MENU) === active.target.closest(MENU))) block(event)
+        if (active?.visual || active?.info || (active?.messageGesture && target?.closest?.(MENU) === active.target.closest(MENU))) block(event)
     }, capture)
     root.addEventListener('contextmenu', event => {
         const target = event.target as HTMLElement | null
         if (!target?.closest(MENU) || !nativeEvent(event)) return
         // Native controls keep the browser's default action without also opening the app menu.
-        if (active?.visual || active?.timer !== undefined || active?.control.owner === 'menu'
+        if (active?.visual || active?.info || active?.timer !== undefined || active?.control.owner === 'menu'
             || (recent && recent.until >= Date.now() && (recent.moved || recent.menu))) block(event)
         else event.stopImmediatePropagation()
     }, capture)
