@@ -896,7 +896,22 @@ span.user-title.robot {
     }
 }
 
-/* Only while a Web chat drag has been claimed; normal text selection stays enabled. */
+/* Set before touchstart so mobile text selection and the iOS callout cannot claim a hold. */
+@media (hover: none) and (pointer: coarse) {
+    [data-web-chat-touch] .message[data-chat-touch-menu] {
+        -webkit-user-select: none;
+        user-select: none;
+        -webkit-touch-callout: none;
+    }
+
+    [data-web-chat-touch] .message[data-chat-touch-menu] :is(input, textarea, [contenteditable]:not([contenteditable="false"])) {
+        -webkit-user-select: text;
+        user-select: text;
+        -webkit-touch-callout: initial;
+    }
+}
+
+/* A claimed drag also suppresses selection on hybrid touch/mouse devices. */
 [data-web-chat-touch] .message.web-chat-touch-active,
 [data-web-chat-touch] .message.web-chat-touch-active * {
     -webkit-user-select: none;

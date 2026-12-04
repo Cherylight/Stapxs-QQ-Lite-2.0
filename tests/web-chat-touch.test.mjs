@@ -49,7 +49,7 @@ class Surface {
         this.tags = new Set(tags)
         this.attrs = new Set(attrs)
     }
-    matches(selector) { return selector.split(',').some(s => this.tags.has(s) || (s[0] === '[' && this.attrs.has(s.slice(1, -1)))) }
+    matches(selector) { return selector.split(',').some(s => this.tags.has(s) || (s === 'button[data-chat-touch-media]' && this.tags.has('button') && this.attrs.has('data-chat-touch-media')) || (s[0] === '[' && this.attrs.has(s.slice(1, -1)))) }
     closest(selector) { return this.matches(selector) ? this : this.parent?.closest(selector) ?? null }
     contains(node) { return node === this || (node?.parent && this.contains(node.parent)) }
     hasAttribute(name) { return this.attrs.has(name) }
@@ -65,13 +65,15 @@ class Surface {
     }
 }
 
-function fixture(t, { text = false } = {}) {
+function fixture(t, { text = false, media = false, nativeControl = null, reply = true } = {}) {
     t.mock.timers.enable({ apis: ['setTimeout', 'Date'] })
     const root = new Surface(null, [], ['data-web-chat-touch'])
     const doc = new Surface()
     const row = new Surface(root, ['.message'], ['data-chat-touch-menu'])
-    const swipe = new Surface(row, [], ['data-chat-touch-move', 'data-chat-touch-reply'])
-    const target = new Surface(swipe, text ? ['.msg-text'] : [])
+    const swipe = new Surface(row, [], ['data-chat-touch-move', ...(reply ? ['data-chat-touch-reply'] : [])])
+    const control = media || nativeControl
+        ? new Surface(swipe, [nativeControl ?? 'button'], media ? ['data-chat-touch-media'] : []) : swipe
+    const target = new Surface(control, text ? ['.msg-text'] : media ? ['img'] : [])
     const scroll = new Surface(root)
     scroll.style.overflowY = 'auto'
     root.scroll = scroll
@@ -99,7 +101,7 @@ function fixture(t, { text = false } = {}) {
         const touch = { identifier: 1, clientX: x, clientY: y }
         return root.fire(name, { target, changedTouches: [touch], touches: name === 'touchend' ? [] : [touch], ...extra })
     }
-    return { root, doc, target, row, swipe, scroll, visual, fire, menu: () => menu }
+    return { root, doc, target, control, row, swipe, scroll, visual, fire, menu: () => menu }
 }
 
 test('reply drag has one owner, one commit, and no delayed menu or text selection', t => {
@@ -175,19 +177,69 @@ test('stationary message padding opens the menu only once; desktop right-click i
     assert.equal(f.root.fire('contextmenu', { target: f.target, pointerType: 'mouse' }).stopped, undefined)
 })
 
-test('stationary message text keeps native selection; vertical and noncancelable moves do not take over', t => {
+test('stationary message text opens the app menu and blocks native selection', t => {
     const f = fixture(t, { text: true })
     f.fire('touchstart', 200)
-    t.mock.timers.tick(500)
-    assert.equal(f.menu(), 0)
-    assert.equal(f.root.fire('selectstart', { target: f.target }).prevented, undefined)
+    assert.equal(f.root.fire('selectstart', { target: f.target }).prevented, true)
     const menu = f.root.fire('contextmenu', { target: f.target, pointerType: 'touch' })
-    assert.equal(menu.stopped, true)
-    assert.equal(menu.prevented, undefined)
+    assert.equal(menu.prevented, true)
+    t.mock.timers.tick(500)
+    assert.equal(f.menu(), 1)
+    f.fire('touchend', 200)
+    assert.equal(f.root.fire('selectstart', { target: f.target }).prevented, undefined)
+})
+
+test('vertical and noncancelable moves do not take over', t => {
+    const f = fixture(t, { text: true })
+    f.fire('touchstart', 200)
     assert.equal(f.fire('touchmove', 190, 40).prevented, undefined)
     f.fire('touchend', 190, 40)
     f.fire('touchstart', 200)
     f.fire('touchmove', 120, 0, { cancelable: false })
     f.fire('touchend', 120)
+    t.mock.timers.tick(500)
+    assert.deepEqual(f.swipe.events, [])
+    assert.equal(f.menu(), 0)
+})
+
+test('image button swipe quotes exactly once and does not open preview', t => {
+    const f = fixture(t, { media: true })
+    f.fire('touchstart', 200)
+    assert.equal(f.fire('touchmove', 125).prevented, true)
+    t.mock.timers.tick(500)
+    f.fire('touchend', 125)
+    assert.deepEqual(f.swipe.events, ['v-move-left'])
+    assert.equal(f.menu(), 0)
+    assert.equal(f.root.fire('click', { target: f.control, pointerType: 'touch' }).prevented, true)
+})
+
+test('image tap still opens preview; a stationary image hold opens only the app menu', t => {
+    const f = fixture(t, { media: true })
+    f.fire('touchstart', 200)
+    f.fire('touchend', 200)
+    assert.equal(f.root.fire('click', { target: f.control, pointerType: 'touch' }).prevented, undefined)
+    f.fire('touchstart', 200)
+    t.mock.timers.tick(450)
+    f.fire('touchend', 200)
+    assert.equal(f.menu(), 1)
+    assert.equal(f.root.fire('click', { target: f.control, pointerType: 'touch' }).prevented, true)
+})
+
+test('ordinary controls do not join image swipe or lose native selection', t => {
+    const f = fixture(t, { nativeControl: 'input' })
+    f.fire('touchstart', 200)
+    assert.equal(f.root.fire('selectstart', { target: f.target }).prevented, undefined)
+    assert.equal(f.fire('touchmove', 125).prevented, undefined)
+    t.mock.timers.tick(500)
+    f.fire('touchend', 125)
+    assert.deepEqual(f.swipe.events, [])
+    assert.equal(f.menu(), 0)
+})
+
+test('image in a non-reply row does not become swipeable', t => {
+    const f = fixture(t, { media: true, reply: false })
+    f.fire('touchstart', 200)
+    assert.equal(f.fire('touchmove', 125).prevented, undefined)
+    f.fire('touchend', 125)
     assert.deepEqual(f.swipe.events, [])
 })

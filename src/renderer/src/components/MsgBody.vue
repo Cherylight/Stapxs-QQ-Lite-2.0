@@ -115,6 +115,7 @@
                             @error="imgLoadFail">
                         <template v-else-if="item.type == 'image'">
                             <button v-show="shouldShowImagePlaceholder(item, Number(index))"
+                                data-chat-touch-media
                                 type="button"
                                 :title="$t('点击加载图片')"
                                 :class="imgStyle(data.message.length, Number(index), isImageFace(item)) + ' msg-img-placeholder'"
@@ -139,6 +140,7 @@
                                 <a v-else :href="getImgSrc(item.url, Number(index))" target="_blank" rel="noopener noreferrer">{{ $t('预览图片') }}</a>
                             </div>
                             <button v-else-if="!shouldShowImagePlaceholder(item, Number(index))"
+                                data-chat-touch-media
                                 :key="getImgSrc(item.url, Number(index))"
                                 type="button"
                                 class="msg-image-preview"
