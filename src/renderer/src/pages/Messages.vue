@@ -265,8 +265,8 @@
     function userClick(data: UserFriendElem & UserGroupElem, options: { keepSideBarOpen?: boolean } = {}) {
         const id = data.user_id ? data.user_id : data.group_id
         if (!trRead.value && id != props.chat.show.id) {
-            if (uiStore.openSideBar && !options.keepSideBarOpen) {
-                openLeftBar()
+            if (!options.keepSideBarOpen) {
+                uiStore.collapseSideBarForChat()
             }
             const back = {
                 // 临时会话标志
@@ -343,9 +343,7 @@
      * 系统通知点击事件
      */
     function systemNoticeClick() {
-        if (uiStore.openSideBar) {
-            openLeftBar()
-        }
+        uiStore.collapseSideBarForChat()
         const back = {
             type: 'user',
             id: -10000,
@@ -575,6 +573,7 @@
      * 显示群收纳盒
      */
     function showGroupAssistCheck() {
+        uiStore.sideBarCollapsePending = false
         const isNarrowLayout = window.matchMedia('(max-width: 500px)').matches
         const firstGroup = contactStore.groupAssistList[0]
         if (!isNarrowLayout && !showGroupAssist.value && chatStore.chatInfo.show.id == 0 &&

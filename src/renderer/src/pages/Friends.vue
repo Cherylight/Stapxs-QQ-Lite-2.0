@@ -221,9 +221,6 @@
 
     function userClick(data: UserFriendElem & UserGroupElem, event: Event) {
         const sender = event.currentTarget as HTMLDivElement
-        if (uiStore.openSideBar) {
-            openLeftBar()
-        }
         isSearch.value = false
         searchInfo.value = ''
         contactStore.showList = [] as any[]
@@ -246,6 +243,7 @@
         if (barMsg !== null) {
             barMsg.click()
         }
+        uiStore.collapseSideBarForChat()
     }
 
     function search(event: Event) {
