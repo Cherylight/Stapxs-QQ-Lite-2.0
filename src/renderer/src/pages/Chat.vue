@@ -23,7 +23,8 @@
             'background-position': settingsStore.sysConfig.chat_background_align ?? 'center',
             'background-size': settingsStore.sysConfig.chat_background_fit ?? 'cover'
         }"
-        @v-move-right.prevent="exitWin()">
+        @v-move-right.prevent="exitWin()"
+        @v-chat-touch-info="!tags.openChatInfo && openChatInfoPan()">
         <slot name="chat-extra" />
         <!-- 聊天基本信息 -->
         <div class="info">
@@ -71,6 +72,7 @@
         </div>
         <!-- 消息显示区 -->
         <div id="msgPan" ref="msgPan" class="chat" data-chat-touch-content
+            :data-chat-touch-info="!tags.openChatInfo && !details[3].open ? '' : undefined"
             @scroll="chatScroll($event, details[3].open)">
             <template v-if="!details[3].open">
                 <div v-if="!uiStore.canLoadHistory" class="note note-nomsg">
