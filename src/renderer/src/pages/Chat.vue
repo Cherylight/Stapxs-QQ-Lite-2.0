@@ -24,7 +24,8 @@
             'background-size': settingsStore.sysConfig.chat_background_fit ?? 'cover'
         }"
         @v-move-right.prevent="exitWin()"
-        @v-chat-touch-info="!tags.openChatInfo && openChatInfoPan()">
+        @v-chat-touch-info-move="previewChatInfoSwipe"
+        @v-chat-touch-info-end="finishChatInfoSwipe">
         <slot name="chat-extra" />
         <!-- 聊天基本信息 -->
         <div class="info">
@@ -533,8 +534,9 @@
             </div>
         </Teleport>
         <!-- 群 / 好友信息弹窗 -->
-        <Transition name="chat-info-float" :duration="{ enter: 300, leave: 200 }">
+        <Transition :name="chatInfoSwipeEntry ? 'chat-info-swipe' : 'chat-info-float'" :duration="{ enter: 300, leave: 200 }">
             <Info ref="infoRef" :chat="chat" :tags="tags"
+                :swipe-entry="chatInfoSwipeEntry" :swipe-offset="chatInfoSwipeOffset"
                 @close="openChatInfoPan" />
         </Transition>
         <!-- 转发面板 -->
@@ -735,6 +737,8 @@ type ForwardAction = 'single-message' | 'individual-messages' | 'merged-messages
 
 const multipleSelectList = ref<string[]>([])
 const selectedForwardAction = ref<ForwardAction>('single-message')
+const chatInfoSwipeEntry = ref(false)
+const chatInfoSwipeOffset = ref<number>()
 const tags = ref({
     sendTag: 'REFUSE' as 'READY' | 'PASS' | 'REFUSE',
     showBottomButton: true,
@@ -871,6 +875,7 @@ const chatMoveOptions: VMoveOptions<HTMLDivElement> = {
 //#endregion
 
 function resetState() {
+    chatInfoSwipeOffset.value = undefined
     tags.value = {
         sendTag: 'REFUSE',
         showBottomButton: true,
@@ -2271,7 +2276,21 @@ function closeMsgMenu() {
     }, 300)
 }
 
+function previewChatInfoSwipe(event: CustomEvent<number>) {
+    if (tags.value.openChatInfo || details.value[3].open) return
+    chatInfoSwipeEntry.value = true
+    chatInfoSwipeOffset.value = event.detail
+}
+
+function finishChatInfoSwipe(event: CustomEvent<boolean>) {
+    if (event.detail && chatInfoSwipeOffset.value !== undefined && !tags.value.openChatInfo && !details.value[3].open) {
+        openChatInfoPan()
+    }
+    chatInfoSwipeOffset.value = undefined
+}
+
 function openChatInfoPan() {
+    if (!tags.value.openChatInfo && chatInfoSwipeOffset.value === undefined) chatInfoSwipeEntry.value = false
     tags.value.openChatInfo = !tags.value.openChatInfo
     if (tags.value.openChatInfo) {
         if (

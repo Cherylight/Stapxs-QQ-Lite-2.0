@@ -606,6 +606,26 @@ input {
     height: 100%;
     width: 100%;
 }
+/* The swipe moves the whole overlay; the ordinary button still animates the card. */
+.chat-info-pan[data-chat-info-swipe] {
+    transition: transform 0.3s ease-out;
+}
+.chat-info-pan[data-chat-info-swipe-preview] {
+    pointer-events: none;
+    transform: translateX(var(--chat-info-swipe-x));
+    transition: none;
+}
+.chat-info-swipe-leave-active[data-chat-info-swipe] {
+    transition: transform 0.2s ease-out;
+}
+.chat-info-swipe-leave-to[data-chat-info-swipe] {
+    transform: translateX(100%);
+}
+@media (prefers-reduced-motion: reduce) {
+    .chat-info-pan[data-chat-info-swipe] {
+        transition: none;
+    }
+}
 .chat-info-float-enter-active,
 .chat-info-float-leave-active {
     transition: none;
