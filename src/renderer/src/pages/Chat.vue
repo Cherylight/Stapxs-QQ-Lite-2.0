@@ -370,13 +370,18 @@
             </div>
             <!-- 消息发送框 -->
             <div>
-                <div v-menu.prevent="_=>moreFunClick()"
-                    @click="moreFunClick(settingsStore.sysConfig.quick_send)">
-                    <font-awesome-icon v-if="tags.showMoreDetail || details.find(item => item.open)" :icon="['fas', 'minus']" />
-                    <font-awesome-icon v-else-if="settingsStore.sysConfig.quick_send == 'default'" :icon="['fas', 'plus']" />
-                    <font-awesome-icon v-else-if="settingsStore.sysConfig.quick_send == 'img'" :icon="['fas', 'image']" />
-                    <font-awesome-icon v-else-if="settingsStore.sysConfig.quick_send == 'file'" :icon="['fas', 'folder']" />
-                    <font-awesome-icon v-else-if="settingsStore.sysConfig.quick_send == 'face'" :icon="['fas', 'face-laugh']" />
+                <div class="chat-composer-toggle">
+                    <button type="button" data-chat-composer-toggle
+                        :key="chat.show.type + ':' + chat.show.id"
+                        v-chat-composer-press="activateComposerToggle"
+                        :aria-label="$t('更多功能')"
+                        :aria-expanded="tags.showMoreDetail || details.some(item => item.open)">
+                        <font-awesome-icon v-if="tags.showMoreDetail || details.find(item => item.open)" :icon="['fas', 'minus']" />
+                        <font-awesome-icon v-else-if="settingsStore.sysConfig.quick_send == 'default'" :icon="['fas', 'plus']" />
+                        <font-awesome-icon v-else-if="settingsStore.sysConfig.quick_send == 'img'" :icon="['fas', 'image']" />
+                        <font-awesome-icon v-else-if="settingsStore.sysConfig.quick_send == 'file'" :icon="['fas', 'folder']" />
+                        <font-awesome-icon v-else-if="settingsStore.sysConfig.quick_send == 'face'" :icon="['fas', 'face-laugh']" />
+                    </button>
                 </div>
                 <div>
                     <form @submit="mainSubmit">
@@ -607,6 +612,7 @@ import {
 } from 'vue'
 import { v4 as uuid } from 'uuid'
 import { vWebChatTouch } from '@renderer/function/utils/webChatTouch'
+import { vChatComposerPress } from '@renderer/function/utils/chatComposerPress'
 import {
 	scrollToMsg,
     registerChatScrollJumpHandler,
@@ -614,7 +620,6 @@ import {
     loadHistory as loadHistoryFirst,
     loadMoreHistoryMessages,
     shouldAutoFocus,
-	vMenu,
 	vMove,
 	VMoveOptions,
 } from '@renderer/function/utils/appUtil'
@@ -3274,6 +3279,10 @@ function jinScroll(event: Event) {
 function viewerEssImg(url: string) {
     if (!viewerRef?.value) return
     viewerRef.value.open(new Img(url))
+}
+
+function activateComposerToggle(held: boolean) {
+    moreFunClick(held ? 'default' : settingsStore.sysConfig.quick_send)
 }
 
 function moreFunClick(type = 'default') {

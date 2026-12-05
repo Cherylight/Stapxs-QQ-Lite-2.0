@@ -209,8 +209,7 @@ body {
     width: 40px;
     height: 40px;
 }
-.chat-pan > div.more > div:nth-child(2) > div:first-child > svg {
-    margin: 12.5px;
+.chat-pan > div.more > div:nth-child(2) > .chat-composer-toggle > button > svg {
     height: 15px;
     width: 15px;
 }

@@ -1,4 +1,4 @@
-import { cancelWebChatTouch, registerWebChatMenu, registerWebChatMove, scopedWebChatMenu, scopedWebChatMove } from './webChatTouch'
+import { cancelWebChatTouch, isChatComposerToggle, registerWebChatMenu, registerWebChatMove, scopedWebChatMenu, scopedWebChatMove } from './webChatTouch'
 import app from '@renderer/main'
 import FileDownloader from 'js-file-downloader'
 import { v4 as uuid } from 'uuid'
@@ -2205,7 +2205,7 @@ function createVMove<T extends HTMLElement>(): Directive<T, VMoveOptions<T>> {
             // 触屏开始
             const chatMoveStartEvent = (event: TouchEvent) => {
                 if (scopedWebChatMove(el) || moveFlag.onScroll === 'wheel') return
-                if (isPenTouchEvent(event)) return
+                if (isPenTouchEvent(event) || isChatComposerToggle(event.target)) return
                 // 触屏开始时，记录触摸点
                 moveFlag.touchLast = event
             }
