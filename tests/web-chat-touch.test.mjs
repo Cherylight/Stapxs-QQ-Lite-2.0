@@ -376,3 +376,21 @@ test('image in a non-reply row does not become swipeable', t => {
     f.fire('touchend', 125)
     assert.deepEqual(f.swipe.events, [])
 })
+
+test('a press starting on the composer button or icon does not own a navigation gesture', t => {
+    const f = fixture(t)
+    const button = new Surface(f.root, ['button'], ['data-chat-composer-toggle'])
+    const icon = new Surface(button)
+    for (const target of [button, icon]) {
+        f.fire('touchstart', 35, 0, { target })
+        assert.equal(f.fire('touchmove', 180, 0, { target }).prevented, undefined)
+        f.fire('touchend', 180, 0, { target })
+        assert.equal(f.root.fire('click', { target, pointerType: 'touch' }).prevented, undefined)
+    }
+    assert.deepEqual(f.root.events, [])
+    // The same start coordinate outside the control retains edge-back.
+    f.fire('touchstart', 35)
+    assert.equal(f.fire('touchmove', 180).prevented, true)
+    f.fire('touchend', 180)
+    assert.deepEqual(f.root.events, ['v-move-right'])
+})

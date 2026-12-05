@@ -1,5 +1,9 @@
 import type { Directive } from 'vue'
 
+export function isChatComposerToggle(target: EventTarget | null): boolean {
+    return Boolean((target as Element | null)?.closest?.('[data-chat-composer-toggle]'))
+}
+
 const ROOT = '[data-web-chat-touch]'
 const CONTENT = '[data-chat-touch-content]'
 const ROW = '[data-chat-touch-move]'
@@ -211,7 +215,8 @@ function bindWebChatTouch(root: HTMLElement) {
         }
         const target = event.target as HTMLElement | null
         const touch = event.changedTouches[0] as (Touch & { touchType?: string }) | undefined
-        if (!target?.closest || !touch || touch.touchType === 'stylus' || target.closest(ROOT) !== root) return
+        if (!target?.closest || !touch || touch.touchType === 'stylus'
+            || isChatComposerToggle(target) || target.closest(ROOT) !== root) return
         const position = point(touch)
         const row = target.closest<HTMLElement>(ROW)
         const menu = target.closest<HTMLElement>(MENU)
