@@ -40,11 +40,13 @@ jobs:
               run: yarn build:electron
               env:
                   GH_TOKEN: ${{ secrets.ACCESS_TOKEN }}
+                  APP_VERSION: ${{ inputs.version }}
             - name: 构建 Electron 应用
               if: matrix.os == 'ubuntu-latest'
               run: yarn build:electron
               env:
                   GH_TOKEN: ${{ secrets.ACCESS_TOKEN }}
+                  APP_VERSION: ${{ inputs.version }}
 
             - name: 上传构建产物
               uses: actions/upload-artifact@v4

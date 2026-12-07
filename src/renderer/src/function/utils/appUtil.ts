@@ -3,7 +3,7 @@ import FileDownloader from 'js-file-downloader'
 import { v4 as uuid } from 'uuid'
 import option from '@renderer/function/option'
 import semver from 'semver'
-import appInfo from '../../../../../package.json'
+import { APP_BASE_VERSION, normalizeTagVersion } from './appVersion'
 import Umami from '@stapxs/umami-logger-typescript'
 
 import AboutPan from '@renderer/components/AboutPan.vue'
@@ -1001,7 +1001,7 @@ export function checkUpdate() {
             })
         }
     })
-    localStorage.setItem('version', appInfo.version)
+    localStorage.setItem('version', APP_BASE_VERSION)
 }
 
 /**
@@ -1009,12 +1009,16 @@ export function checkUpdate() {
 * @param data 更新数据
 */
 function showUpadteLog(data: any) {
-    const appVersion = appInfo.version // 当前版本
+    const appVersion = APP_BASE_VERSION // 当前基础 semver 版本
     const cacheVersion = localStorage.getItem('version') // 缓存版本
     // 这儿有两种情况：
     //    如果当前版本小于获取到的版本就是有更新
     //    如果缓存版本小于获取到的版本但是当前版本等于获取到的版本就是更新完成首次启动
-    const latestVersion = data.tag_name.substring(1)
+    const latestVersion = normalizeTagVersion(String(data.tag_name || ''))
+
+    if (!semver.valid(appVersion) || !semver.valid(latestVersion)) {
+        return
+    }
 
     if (semver.lt(appVersion, latestVersion)) {
         // 有更新
@@ -1022,6 +1026,7 @@ function showUpadteLog(data: any) {
     }
     if (
         cacheVersion &&
+        semver.valid(cacheVersion) &&
         semver.eq(appVersion, latestVersion) &&
         semver.lt(cacheVersion, latestVersion)
     ) {
@@ -1048,7 +1053,7 @@ function showReleaseLog(data: any, isUpdated: boolean) {
     const info = {
         version:
             (isUpdated ? localStorage.getItem('version') + ' -> ' : '') +
-            data.tag_name.substring(1),
+            normalizeTagVersion(String(data.tag_name || '')),
         date: data.published_at,
         user: {
             name: data.author.login,
@@ -1126,7 +1131,7 @@ export function showReleaseHistory() {
                     msg = title + '\r\n' + msg
 
                     return {
-                        version: data.tag_name.substring(1),
+                        version: normalizeTagVersion(String(data.tag_name || '')),
                         date: data.published_at,
                         user: {
                             name: data.author.login,

@@ -34,7 +34,7 @@
                 <div>
                     <div>
                         <span>Stapxs QQ Lite</span>
-                        <a>{{ packageInfo.version }}</a>
+                        <a>{{ APP_VERSION }}</a>
                     </div>
                     <span>Copyright © 2022 - 2026 Stapx Steve [ 林槐 ]</span>
                 </div>
@@ -83,7 +83,7 @@
 
     import { i18n } from '@renderer/main'
     import { useSettingsStore } from '@renderer/state/settings'
-    import packageInfo from '../../../../package.json'
+    import { APP_VERSION } from '@renderer/function/utils/appVersion'
 
     import { Tab as BcTab } from 'vue3-bcui'
     import OptAccount from './options/OptAccount.vue'

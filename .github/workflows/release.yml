@@ -12,6 +12,7 @@ jobs:
         runs-on: ubuntu-latest
         outputs:
             version: ${{ steps.step_init.outputs.VERSION }}
+            tag_name: ${{ steps.step_init.outputs.TAG_NAME }}
         steps:
             # 拉取代码
             - name: Checkout
@@ -21,7 +22,13 @@ jobs:
             # 初始化一些流程需要的环境变量
             - name: Init Env
               id: step_init
-              run: echo VERSION=$(node -p "require('./package.json').version") >> $GITHUB_OUTPUT
+              env:
+                  TZ: Asia/Shanghai
+              run: |
+                  VERSION=$(node ./scripts/app-version.cjs)
+                  TAG_NAME=$(APP_VERSION="${VERSION}" node ./scripts/app-version.cjs --tag)
+                  echo "VERSION=${VERSION}" >> "$GITHUB_OUTPUT"
+                  echo "TAG_NAME=${TAG_NAME}" >> "$GITHUB_OUTPUT"
 
     # ========================= 构建 Web 版本 =========================
 
@@ -74,6 +81,7 @@ jobs:
               run: yarn build
               env:
                   BUILD_ENV: github-actions
+                  APP_VERSION: ${{ needs.init.outputs.version }}
 
             # 部署 Web 版本
             - name: Deploy
@@ -127,7 +135,7 @@ jobs:
               uses: softprops/action-gh-release@a06a81a03ee405af7f2048a818ed3f03bbf83c7b
               with:
                   files: ./${{ needs.init.outputs.version }}-*/*
-                  tag_name: v${{ needs.init.outputs.version }}
+                  tag_name: ${{ needs.init.outputs.tag_name }}
                   body: |
                       # Release 自动构建
                       `这是一个自动构建版本，由 GitHub Actions 自动构建并发布。`

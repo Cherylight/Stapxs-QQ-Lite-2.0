@@ -90,7 +90,7 @@
                             <div style="flex: 1" />
                             <div>
                                 <span style="color: var(--color-main-1)">
-                                    {{ packageInfo.version
+                                    {{ APP_VERSION
                                     }}<font-awesome-icon
                                         :icon="['fas', 'code-branch']" />
                                 </span>
@@ -138,7 +138,7 @@
                             }}<font-awesome-icon :icon="['fas', 'envelope']" />
                         </span>
                         <span style="color: var(--color-main-1)">
-                            {{ packageInfo.version
+                            {{ APP_VERSION
                             }}<font-awesome-icon
                                 :icon="['fas', 'code-branch']" />
                         </span>
@@ -164,6 +164,7 @@
     import app, { i18n, uptime } from '@renderer/main'
     import SendUtil from '@renderer/function/sender'
     import packageInfo from '../../../../../package.json'
+    import { APP_VERSION } from '@renderer/function/utils/appVersion'
 
     import { nextTick, ref, watch, onMounted, onUnmounted, markRaw } from 'vue'
     import { useSettingsStore } from '@renderer/state/settings'
@@ -295,7 +296,7 @@
                 'var(--color-font)',
             )
             addCommandOutF(
-                `Welcome to Stapxs QQ Lite ${packageInfo.version} (Vue ${packageInfo.devDependencies.vue}-${import.meta.env.DEV ? 'development' : 'production'})\n\n`,
+                `Welcome to Stapxs QQ Lite ${APP_VERSION} (Vue ${packageInfo.devDependencies.vue}-${import.meta.env.DEV ? 'development' : 'production'})\n\n`,
                 'var(--color-font)',
             )
         }
@@ -725,7 +726,7 @@
                 fun: () => {
                     const infoList = {
                         Application: 'Stapxs QQ Lite',
-                        Kernel: packageInfo.version + '-' + backend.type,
+                        Kernel: APP_VERSION + '-' + backend.type,
                         Shell: 'stsh Basic Shell 1.0',
                         Theme: 'ChatSHell',
                         Uptime:

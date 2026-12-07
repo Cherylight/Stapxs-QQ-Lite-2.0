@@ -1,6 +1,6 @@
 rm -rf dist_capacitor
 
-VERSION=$(node -p "require('./package.json').version")
+VERSION="${APP_VERSION:-$(node ./scripts/app-version.cjs)}"
 IPA_NAME="Stapxs.QQ.Lite-$VERSION.ipa"
 EXPORT_PATH="dist_capacitor/$IPA_NAME"
 

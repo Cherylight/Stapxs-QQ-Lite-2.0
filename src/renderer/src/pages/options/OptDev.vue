@@ -286,7 +286,7 @@
 <script setup lang="ts">
     import app from '@renderer/main'
     import { i18n } from '@renderer/main'
-    import packageInfo from '../../../../../package.json'
+    import { APP_VERSION } from '@renderer/function/utils/appVersion'
 
     import { ref, onMounted, watch, useTemplateRef, markRaw } from 'vue'
     import {
@@ -480,7 +480,7 @@
 
         info += 'Application Info:\n'
         info += `    Uptime            -> ${Math.floor(((new Date().getTime() - uptime) / 1000) * 100) / 100} s\n`
-        info += `    Package Version   -> ${packageInfo.version}\n`
+        info += `    Package Version   -> ${APP_VERSION}\n`
         info += `    Service Work      -> ${navigator.serviceWorker?.controller ? 'active' : 'none'}\n`
 
         info += 'Backend Info:\n'

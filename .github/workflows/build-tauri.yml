@@ -56,12 +56,18 @@ jobs:
 
             - name: 构建 Tauri 应用
               if: matrix.os == 'windows-2022'
+              env:
+                  APP_VERSION: ${{ inputs.version }}
               run: yarn build:tauri -t x86_64-pc-windows-msvc -b nsis
             - name: 构建 Tauri 应用
               if: matrix.os == 'ubuntu-22.04'
+              env:
+                  APP_VERSION: ${{ inputs.version }}
               run: yarn build:tauri -t x86_64-unknown-linux-gnu -b appimage,deb
             - name: 构建 Tauri 应用
               if: matrix.os == 'ubuntu-22.04-arm'
+              env:
+                  APP_VERSION: ${{ inputs.version }}
               run: yarn build:tauri -t aarch64-unknown-linux-gnu -b appimage,deb
 
             - name: 准备产物目录
@@ -81,6 +87,11 @@ jobs:
                   foreach ($file in $files) {
                       Copy-Item -Path $file.FullName -Destination "upload/"
                   }
+
+            - name: 同步产物版本号
+              env:
+                  APP_VERSION: ${{ inputs.version }}
+              run: node ./scripts/rename-build-artifacts.cjs upload
 
             - name: 上传构建产物
               uses: actions/upload-artifact@v4

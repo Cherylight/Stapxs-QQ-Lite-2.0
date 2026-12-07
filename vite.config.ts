@@ -2,6 +2,7 @@ import ViteYaml from '@modyfi/vite-plugin-yaml'
 import vue from '@vitejs/plugin-vue'
 import vueDevTools from 'vite-plugin-vue-devtools'
 
+import { createRequire } from 'module'
 import { resolve } from 'path'
 import { visualizer } from 'rollup-plugin-visualizer'
 import { defineConfig, loadEnv, UserConfigFnObject, type PluginOption } from 'vite'
@@ -10,11 +11,19 @@ import { viteStaticCopy } from 'vite-plugin-static-copy'
 import qfaceInfo from './src/renderer/src/assets/img/qq-face/public/assets/qq_emoji/_index.json' with { type: 'json' }
 
 const isDesktop = !!process.env.DESKTOP
+const require = createRequire(import.meta.url)
+const { resolveAppVersion } = require('./scripts/app-version.cjs') as {
+    resolveAppVersion: (options?: { cwd?: string; env?: Record<string, string | undefined> }) => string
+}
 
-export function configFactory(outPath: string): UserConfigFnObject {
+export function configFactory(outPath: string, versionOverride?: string): UserConfigFnObject {
     return ({ mode }) => {
         const env = loadEnv(mode, process.cwd())
         const useLocalFace = env.VITE_LOCAL_FACE == 'true'
+        const appVersion = versionOverride || resolveAppVersion({
+            cwd: __dirname,
+            env: { ...env, ...process.env },
+        })
 
         const plugins: PluginOption[] = [
             vue(),
@@ -61,6 +70,9 @@ export function configFactory(outPath: string): UserConfigFnObject {
             envDir: '../../',
             cacheDir: '../../.vite',
             base: process.env.BUILD_ENV == 'github-actions' ? '/Stapxs-QQ-Lite-2.0/' : './',
+            define: {
+                __APP_VERSION__: JSON.stringify(appVersion),
+            },
             server: {
                 port: 8080,
                 proxy: {

@@ -32,7 +32,7 @@
             </div>
             <span style="text-align: center">{{
                 $t('一个兼容 OneBot 的非官方网页版 QQ 客户端') }}</span>
-            <a>v{{ packageInfo.version }}</a>
+            <a>{{ displayVersion }}</a>
             <div class="buttons">
                 <a class="ss-button" @click="goGithub()">{{ $t('访问 GitHub 仓库') }}</a>
                 <a class="ss-button" style="width: 30px" @click="showReleaseHistory()">
@@ -95,7 +95,7 @@
 
 <script lang="ts" setup>
     import DepPan from './DepPan.vue'
-    import packageInfo from '../../../../package.json'
+    import { formatDisplayVersion } from '@renderer/function/utils/appVersion'
 
     import { markRaw, onMounted, ref } from 'vue'
     import { openLink, sendStatEvent, showReleaseHistory } from '@renderer/function/utils/appUtil'
@@ -113,6 +113,7 @@
 
     const $t = i18n.global.t
     const uiStore = useUIStore()
+    const displayVersion = formatDisplayVersion()
 
     defineProps<{
         showUI: boolean

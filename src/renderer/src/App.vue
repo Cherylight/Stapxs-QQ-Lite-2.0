@@ -312,7 +312,7 @@ import Option from '@renderer/function/option'
 import Umami from '@stapxs/umami-logger-typescript'
 import * as App from './function/utils/appUtil'
 import anime from 'animejs'
-import packageInfo from '../../../package.json'
+import { APP_VERSION } from '@renderer/function/utils/appVersion'
 
 import {
     computed,
@@ -1124,7 +1124,7 @@ onMounted(() => {
             Umami.initialize(config)
             // 上报一些应用基础信息
             App.sendIdentifyData({
-                'app_version': import.meta.env.VITE_APP_CLIENT_TAG + ',' + packageInfo.version,
+                'app_version': import.meta.env.VITE_APP_CLIENT_TAG + ',' + APP_VERSION,
                 'os_version': backend.release,
                 'os_arch': backend.arch,
             })

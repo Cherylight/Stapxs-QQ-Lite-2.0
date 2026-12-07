@@ -167,7 +167,11 @@ pub fn run() {
             info!("初始化通知管理器完成");
 
             // 创建主窗体 ============
-            info!("欢迎使用 Stapxs QQ Lite, 当前版本: {}", env!("CARGO_PKG_VERSION"));
+            let app_version = option_env!("APP_VERSION")
+                .map(str::trim)
+                .filter(|version| !version.is_empty())
+                .unwrap_or(env!("CARGO_PKG_VERSION"));
+            info!("欢迎使用 Stapxs QQ Lite, 当前版本: {}", app_version);
             info!("启动平台架构：{}", std::env::consts::OS);
             info!("正在创建窗体 ……");
             let window = create_window(app)?;

@@ -27,6 +27,8 @@ jobs:
             - name: 更新依赖
               run: yarn
             - name: 构建
+              env:
+                  APP_VERSION: ${{ inputs.version }}
               run: yarn build
             - name: 压缩构建产物
               env:
