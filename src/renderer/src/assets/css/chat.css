@@ -225,12 +225,19 @@ input {
     resize: none;
     border: 0;
 }
-.chat-pan > div.more > div:nth-child(2) > div > form > input:disabled,
-.chat-pan > div.more > div:nth-child(2) > div > form > textarea:disabled {
+.chat-pan > div.more > div:nth-child(2) > div:where(:nth-child(2):has(> form > input:disabled)),
+.chat-pan > div.more > div:nth-child(2) > div:where(:nth-child(2):has(> form > textarea:disabled)) {
     background: var(--color-card);
     outline: 1px solid var(--color-card-2);
+}
+.chat-pan > div.more > div:nth-child(2) > div > form > input:disabled,
+.chat-pan > div.more > div:nth-child(2) > div > form > textarea:disabled {
+    background: transparent;
+    outline: none;
     color: var(--color-font-2);
     opacity: 0.7;
+}
+.chat-pan > div.more > div:nth-child(2) > div > form > input:disabled {
     text-align: center;
     font-size: 0.8rem;
 }
