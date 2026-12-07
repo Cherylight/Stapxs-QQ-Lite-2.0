@@ -6,8 +6,13 @@
 -->
 
 <template>
-    <div v-if="tags.openChatInfo"
-        class="chat-info-pan">
+    <div v-if="tags.openChatInfo || swipeOffset !== undefined"
+        class="chat-info-pan"
+        :inert="swipeOffset !== undefined"
+        :aria-hidden="swipeOffset !== undefined ? 'true' : undefined"
+        :data-chat-info-swipe="swipeEntry ? '' : undefined"
+        :data-chat-info-swipe-preview="swipeOffset !== undefined ? '' : undefined"
+        :style="swipeOffset !== undefined ? { '--chat-info-swipe-x': swipeOffset + 'px' } : undefined">
         <div class="ss-card chat-info">
             <header>
                 <span v-if="chat.show.type === 'group'">{{ $t('群资料') }}</span>
@@ -251,6 +256,8 @@ const uiStore = useUIStore()
 const props = defineProps<{
     tags: any
     chat: any
+    swipeEntry?: boolean
+    swipeOffset?: number
 }>()
 
 const emit = defineEmits<{

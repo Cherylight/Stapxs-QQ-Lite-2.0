@@ -895,3 +895,11 @@ span.user-title.robot {
         min-width: 50vw;
     }
 }
+
+/* A claimed drag also suppresses selection on hybrid touch/mouse devices. */
+[data-web-chat-touch] .message.web-chat-touch-active,
+[data-web-chat-touch] .message.web-chat-touch-active * {
+    -webkit-user-select: none;
+    user-select: none;
+    -webkit-touch-callout: none;
+}

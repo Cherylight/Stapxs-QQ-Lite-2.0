@@ -12,6 +12,7 @@
 <template>
     <div :id="(idPrefix ?? 'chat-') + data.message_id"
         ref="msgMain"
+        data-chat-touch-menu
         v-menu.prevent="event => $emit('showMenu', event, data)"
         :class="[
             'message', type ?? '',
@@ -27,7 +28,7 @@
         :data-time="data.time"
         @mouseleave="hiddenUserInfo">
         <template v-if="type != 'body'">
-            <img v-menu.prevent="event => $emit('showMenu', event, data)"
+            <img data-chat-touch-menu v-menu.prevent="event => $emit('showMenu', event, data)"
                 v-user-tooltip="() => getUserById(data.sender.user_id)"
                 name="avatar"
                 :src="getUserAvatar(data.sender.user_id, chatStore.chatInfo.show.type === 'user' ? authStore.jsonMap : undefined)"
@@ -70,6 +71,8 @@
                 </a>
             </header>
             <div v-move="moveOptions"
+                data-chat-touch-move
+                :data-chat-touch-reply="type === undefined ? '' : undefined"
                 @v-move-left.prevent="$emit('leftMove', data)"
                 @v-move-right.prevent="$emit('rightMove', data)">
                 <!-- 消息体 -->
@@ -112,6 +115,7 @@
                             @error="imgLoadFail">
                         <template v-else-if="item.type == 'image'">
                             <button v-show="shouldShowImagePlaceholder(item, Number(index))"
+                                data-chat-touch-media
                                 type="button"
                                 :title="$t('点击加载图片')"
                                 :class="imgStyle(data.message.length, Number(index), isImageFace(item)) + ' msg-img-placeholder'"
@@ -136,6 +140,7 @@
                                 <a v-else :href="getImgSrc(item.url, Number(index))" target="_blank" rel="noopener noreferrer">{{ $t('预览图片') }}</a>
                             </div>
                             <button v-else-if="!shouldShowImagePlaceholder(item, Number(index))"
+                                data-chat-touch-media
                                 type="button"
                                 class="msg-image-preview"
                                 :aria-label="item.summary || $t('预览图片')"

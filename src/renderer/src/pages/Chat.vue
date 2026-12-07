@@ -13,6 +13,8 @@
     <div id="chat-pan"
         ref="chatPan"
         v-move="chatMoveOptions"
+        v-web-chat-touch="backend.type === 'web' ? chat.show.type + ':' + chat.show.id + ':' + tags.openChatInfo + ':' + details[3].open : null"
+        :data-web-chat-touch="backend.type === 'web' ? '' : undefined"
         :class="'chat-pan' +
             (uiStore.openSideBar ? ' open' : '') +
             (['linux', 'win32'].includes(backend.platform ?? '') ? ' withBar' : '')"
@@ -21,7 +23,9 @@
             'background-position': settingsStore.sysConfig.chat_background_align ?? 'center',
             'background-size': settingsStore.sysConfig.chat_background_fit ?? 'cover'
         }"
-        @v-move-right.prevent="exitWin()">
+        @v-move-right.prevent="exitWin()"
+        @v-chat-touch-info-move="previewChatInfoSwipe"
+        @v-chat-touch-info-end="finishChatInfoSwipe">
         <slot name="chat-extra" />
         <!-- 聊天基本信息 -->
         <div class="info">
@@ -68,7 +72,8 @@
             <span>{{ $t('加载中') }}</span>
         </div>
         <!-- 消息显示区 -->
-        <div id="msgPan" ref="msgPan" class="chat"
+        <div id="msgPan" ref="msgPan" class="chat" data-chat-touch-content
+            :data-chat-touch-info="!tags.openChatInfo && !details[3].open ? '' : undefined"
             @scroll="chatScroll($event, details[3].open)">
             <template v-if="!details[3].open">
                 <div v-if="!uiStore.canLoadHistory" class="note note-nomsg">
@@ -366,13 +371,18 @@
             </div>
             <!-- 消息发送框 -->
             <div>
-                <div v-menu.prevent="_=>moreFunClick()"
-                    @click="moreFunClick(settingsStore.sysConfig.quick_send)">
-                    <font-awesome-icon v-if="tags.showMoreDetail || details.find(item => item.open)" :icon="['fas', 'minus']" />
-                    <font-awesome-icon v-else-if="settingsStore.sysConfig.quick_send == 'default'" :icon="['fas', 'plus']" />
-                    <font-awesome-icon v-else-if="settingsStore.sysConfig.quick_send == 'img'" :icon="['fas', 'image']" />
-                    <font-awesome-icon v-else-if="settingsStore.sysConfig.quick_send == 'file'" :icon="['fas', 'folder']" />
-                    <font-awesome-icon v-else-if="settingsStore.sysConfig.quick_send == 'face'" :icon="['fas', 'face-laugh']" />
+                <div class="chat-composer-toggle">
+                    <button type="button" data-chat-composer-toggle
+                        :key="chat.show.type + ':' + chat.show.id"
+                        v-chat-composer-press="activateComposerToggle"
+                        :aria-label="$t('更多功能')"
+                        :aria-expanded="tags.showMoreDetail || details.some(item => item.open)">
+                        <font-awesome-icon v-if="tags.showMoreDetail || details.find(item => item.open)" :icon="['fas', 'minus']" />
+                        <font-awesome-icon v-else-if="settingsStore.sysConfig.quick_send == 'default'" :icon="['fas', 'plus']" />
+                        <font-awesome-icon v-else-if="settingsStore.sysConfig.quick_send == 'img'" :icon="['fas', 'image']" />
+                        <font-awesome-icon v-else-if="settingsStore.sysConfig.quick_send == 'file'" :icon="['fas', 'folder']" />
+                        <font-awesome-icon v-else-if="settingsStore.sysConfig.quick_send == 'face'" :icon="['fas', 'face-laugh']" />
+                    </button>
                 </div>
                 <div>
                     <form @submit="mainSubmit">
@@ -530,8 +540,9 @@
             </div>
         </Teleport>
         <!-- 群 / 好友信息弹窗 -->
-        <Transition name="chat-info-float" :duration="{ enter: 300, leave: 200 }">
+        <Transition :name="chatInfoSwipeEntry ? 'chat-info-swipe' : 'chat-info-float'" :duration="{ enter: 300, leave: 200 }">
             <Info ref="infoRef" :chat="chat" :tags="tags"
+                :swipe-entry="chatInfoSwipeEntry" :swipe-offset="chatInfoSwipeOffset"
                 @close="openChatInfoPan" />
         </Transition>
         <!-- 转发面板 -->
@@ -602,6 +613,8 @@ import {
     useTemplateRef,
 } from 'vue'
 import { v4 as uuid } from 'uuid'
+import { vWebChatTouch } from '@renderer/function/utils/webChatTouch'
+import { vChatComposerPress } from '@renderer/function/utils/chatComposerPress'
 import {
 	scrollToMsg,
     registerChatScrollJumpHandler,
@@ -609,7 +622,6 @@ import {
     loadHistory as loadHistoryFirst,
     loadMoreHistoryMessages,
     shouldAutoFocus,
-	vMenu,
 	vMove,
 	VMoveOptions,
 } from '@renderer/function/utils/appUtil'
@@ -733,6 +745,8 @@ type ForwardAction = 'single-message' | 'individual-messages' | 'merged-messages
 
 const multipleSelectList = ref<string[]>([])
 const selectedForwardAction = ref<ForwardAction>('single-message')
+const chatInfoSwipeEntry = ref(false)
+const chatInfoSwipeOffset = ref<number>()
 const tags = ref({
     sendTag: 'REFUSE' as 'READY' | 'PASS' | 'REFUSE',
     showBottomButton: true,
@@ -869,6 +883,7 @@ const chatMoveOptions: VMoveOptions<HTMLDivElement> = {
 //#endregion
 
 function resetState() {
+    chatInfoSwipeOffset.value = undefined
     tags.value = {
         sendTag: 'REFUSE',
         showBottomButton: true,
@@ -2289,7 +2304,21 @@ function closeMsgMenu() {
     }, 300)
 }
 
+function previewChatInfoSwipe(event: CustomEvent<number>) {
+    if (tags.value.openChatInfo || details.value[3].open) return
+    chatInfoSwipeEntry.value = true
+    chatInfoSwipeOffset.value = event.detail
+}
+
+function finishChatInfoSwipe(event: CustomEvent<boolean>) {
+    if (event.detail && chatInfoSwipeOffset.value !== undefined && !tags.value.openChatInfo && !details.value[3].open) {
+        openChatInfoPan()
+    }
+    chatInfoSwipeOffset.value = undefined
+}
+
 function openChatInfoPan() {
+    if (!tags.value.openChatInfo && chatInfoSwipeOffset.value === undefined) chatInfoSwipeEntry.value = false
     tags.value.openChatInfo = !tags.value.openChatInfo
     if (tags.value.openChatInfo) {
         if (
@@ -3256,6 +3285,10 @@ function jinScroll(event: Event) {
 function viewerEssImg(url: string) {
     if (!viewerRef?.value) return
     viewerRef.value.open(new Img(url))
+}
+
+function activateComposerToggle(held: boolean) {
+    moreFunClick(held ? 'default' : settingsStore.sysConfig.quick_send)
 }
 
 function moreFunClick(type = 'default') {

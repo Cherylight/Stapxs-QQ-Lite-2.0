@@ -1,7 +1,7 @@
 <template>
     <div :class="'merge-pan' + (chatStore.mergeMsgStack.length > 0 ? ' show' : '')">
         <div @click="closeMergeMsg" />
-        <div class="ss-card">
+        <div class="ss-card" data-chat-touch-content>
             <div>
                 <font-awesome-icon style="margin-top: 5px" :icon="['fas', 'message']" />
                 <span>{{ $t('合并消息') }}</span>

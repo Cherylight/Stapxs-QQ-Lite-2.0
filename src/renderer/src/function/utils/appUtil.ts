@@ -1,3 +1,4 @@
+import { cancelWebChatTouch, isChatComposerToggle, registerWebChatMenu, registerWebChatMove, scopedWebChatMenu, scopedWebChatMove } from './webChatTouch'
 import app from '@renderer/main'
 import FileDownloader from 'js-file-downloader'
 import { v4 as uuid } from 'uuid'
@@ -1870,6 +1871,7 @@ function createVMenu(): Directive<HTMLElement, (event: MenuEventData) => void> {
             // 创建变量
             const prevent = binding.modifiers.prevent || false
             const stop = binding.modifiers.stop || false
+            if (el.hasAttribute('data-chat-touch-menu')) registerWebChatMenu(el, event => binding.value(event))
             const controller = new AbortController()
             const options = { signal: controller.signal }
 
@@ -1888,17 +1890,18 @@ function createVMenu(): Directive<HTMLElement, (event: MenuEventData) => void> {
                 binding.value(data)
             }, options)
             el.addEventListener('touchstart', (event) => {
-                if (isPenTouchEvent(event)) return
+                if (scopedWebChatMenu(el) || isPenTouchEvent(event)) return
                 menuTouchHandle(event, binding)
                 touchStartTime = Date.now()
             }, options)
             el.addEventListener('touchmove', (event) => {
-                if (isPenTouchEvent(event)) return
+                if (scopedWebChatMenu(el) || isPenTouchEvent(event)) return
                 if (prevent && activeMenu) event.preventDefault()
                 if (stop && activeMenu) event.stopPropagation()
                 menuTouchHandle(event, binding)
             }, options)
             el.addEventListener('touchend', (event) => {
+                if (scopedWebChatMenu(el)) return
                 if (isPenTouchEvent(event)) {
                     activeMenu = false
                     return
@@ -1923,6 +1926,9 @@ function createVMenu(): Directive<HTMLElement, (event: MenuEventData) => void> {
 
                 // 绑定控制器
                 ; (el as any)._vMenuController = controller
+        },
+        beforeUnmount(el: HTMLElement) {
+            if (scopedWebChatMenu(el)) cancelWebChatTouch(el)
         },
         unmounted(el: HTMLElement) {
             const controller = (el as any)._vMenuController
@@ -2113,6 +2119,14 @@ function createVMove<T extends HTMLElement>(): Directive<T, VMoveOptions<T>> {
     return {
         mounted(el: T, binding: DirectiveBinding<VMoveOptions<T>>) {
             const options = binding.value
+            if (el.matches('[data-web-chat-touch],[data-chat-touch-move]')) {
+                registerWebChatMove(el, () => ({
+                    ...binding.value,
+                    beforeHook: () => binding.value.beforeHook?.(el),
+                    moveHook: (_, distance) => binding.value.moveHook?.(el, distance),
+                    endHook: () => binding.value.endHook?.(el),
+                }))
+            }
 
             const moveFlag = {
                 _move: 0,
@@ -2185,15 +2199,15 @@ function createVMove<T extends HTMLElement>(): Directive<T, VMoveOptions<T>> {
 
             // 触屏开始
             const chatMoveStartEvent = (event: TouchEvent) => {
-                if (moveFlag.onScroll === 'wheel') return
-                if (isPenTouchEvent(event)) return
+                if (scopedWebChatMove(el) || moveFlag.onScroll === 'wheel') return
+                if (isPenTouchEvent(event) || isChatComposerToggle(event.target)) return
                 // 触屏开始时，记录触摸点
                 moveFlag.touchLast = event
             }
 
             // 触屏滑动
             const chatMoveEvent = (event: TouchEvent) => {
-                if (moveFlag.onScroll === 'wheel') return
+                if (scopedWebChatMove(el) || moveFlag.onScroll === 'wheel') return
                 if (isPenTouchEvent(event)) return
                 if (!moveFlag.touchLast) return
                 const touch = event.changedTouches[0]
@@ -2213,7 +2227,7 @@ function createVMove<T extends HTMLElement>(): Directive<T, VMoveOptions<T>> {
 
             // 触屏滑动结束
             const chatMoveEndEvent = (event: TouchEvent) => {
-                if (moveFlag.onScroll === 'wheel') return
+                if (scopedWebChatMove(el) || moveFlag.onScroll === 'wheel') return
                 if (isPenTouchEvent(event)) {
                     moveFlag.touchLast = null
                     return
@@ -2338,6 +2352,9 @@ function createVMove<T extends HTMLElement>(): Directive<T, VMoveOptions<T>> {
             el.addEventListener('touchend', chatMoveEndEvent, listenerOptions)
                 ; (el as any)._vMoveController = controller
 
+        },
+        beforeUnmount(el: T) {
+            if (scopedWebChatMove(el)) cancelWebChatTouch(el)
         },
         unmounted(el: T) {
             const controller = (el as any)._vMoveController
