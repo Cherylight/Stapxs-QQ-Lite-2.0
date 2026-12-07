@@ -6,8 +6,11 @@ const { execFileSync } = require('child_process');
 
 const rootDir = path.resolve(__dirname, '..');
 const LOCAL_BRANCH_NAME = 'local';
-const LOCAL_VERSION_PREFIX = 'Release';
 const DEFAULT_CI_TIMEZONE = 'Asia/Shanghai';
+
+function normalizeBaseVersion(baseVersion) {
+    return String(baseVersion || '').trim().replace(/^v(?=\d)/i, '');
+}
 
 function pad2(value) {
     return String(value).padStart(2, '0');
@@ -73,10 +76,19 @@ function resolveTimeZone(explicitTimeZone, env = process.env) {
     return undefined;
 }
 
-function formatLocalBuildVersion(date = new Date(), timeZone, env = process.env) {
+function formatLocalBuildVersion(
+    baseVersion = readPackageVersion(),
+    date = new Date(),
+    timeZone,
+    env = process.env,
+) {
+    const normalizedBase = normalizeBaseVersion(baseVersion);
+    if (!normalizedBase) {
+        throw new TypeError('Invalid base version');
+    }
     const effectiveTimeZone = resolveTimeZone(timeZone, env);
     const parts = formatDateParts(date, effectiveTimeZone);
-    return `${LOCAL_VERSION_PREFIX}-${parts.year}${parts.month}${parts.day}-${parts.hour}${parts.minute}${parts.second}`;
+    return `${normalizedBase}-${parts.year}${parts.month}${parts.day}-${parts.hour}${parts.minute}${parts.second}`;
 }
 
 function defaultExecGit(args, cwd) {
@@ -152,7 +164,7 @@ function resolveAppVersionInfo(options = {}) {
     if (explicitVersion) {
         version = explicitVersion;
     } else if (isLocal) {
-        version = formatLocalBuildVersion(now, timeZone, env);
+        version = formatLocalBuildVersion(baseVersion, now, timeZone, env);
     } else {
         version = baseVersion;
     }
@@ -189,8 +201,8 @@ if (require.main === module) {
 
 module.exports = {
     LOCAL_BRANCH_NAME,
-    LOCAL_VERSION_PREFIX,
     DEFAULT_CI_TIMEZONE,
+    normalizeBaseVersion,
     readPackageVersion,
     formatLocalBuildVersion,
     detectGitBranch,
