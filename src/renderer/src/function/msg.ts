@@ -40,7 +40,7 @@ import {
     sendIdentifyData,
     sendStatEvent,
 } from '@renderer/function/utils/appUtil'
-import { reactive, markRaw } from 'vue'
+import { reactive, markRaw, toRaw } from 'vue'
 import { PopInfo, PopType, Logger, LogType } from './base'
 import { Connector, login, saveConnectionToHistory } from './connect'
 import {
@@ -87,6 +87,7 @@ import {
     historyRequestTracker,
 } from './utils/historyRequest'
 import { preserveTrailingLiveMessages } from './utils/chatScrollAnchor'
+import { carryOptimisticImagePreviews, findPendingFakeMessage } from './utils/imageTransition'
 
 const popInfo = new PopInfo()
 // eslint-disable-next-line
@@ -1016,13 +1017,19 @@ const msgFunctions = {
         } else if (echoList[1] == 'uuid') {
             const messageId = echoList[2]
             // 去 messagelist 里找到这条消息
+            let needFetchSentMsg = true
             chatStore.messageList.forEach((item) => {
-                if (item.message_id == messageId) {
+                if (item.message_id == messageId || item.fake_message_id == messageId) {
                     item.message_id = msg.message_id
-                    item.fake_msg = false
+                    if (item.fake_msg === true) {
+                        item.fake_msg = false
+                    } else if (item.fake_msg === undefined) {
+                        needFetchSentMsg = false
+                    }
                     return
                 }
             })
+            if (!needFetchSentMsg) return
             // 请求消息内容
             // PS：其实有消息通知的情况下不需要再去主动获取了
             // 但是为了兼容没有开启自身消息通知的情况，还是保留了这个功能
@@ -1285,15 +1292,13 @@ const msgFunctions = {
                     )
                 }, 5000)
             } else {
-                // 列表内最近的一条 fake_msg（倒序查找）
-                let fakeMsg = null as any
-                for (let i = chatStore.messageList.length - 1; i > 0; i--) {
-                    const msg = chatStore.messageList[i]
-                    if (msg.fake_msg != undefined && info.sender == authStore.loginInfo.uin) {
-                        fakeMsg = msg
-                        break
-                    }
-                }
+                // 列表内对应的 fake_msg（优先按 message_id 匹配，否则倒序取最近一条）
+                const fakeMsg = findPendingFakeMessage(
+                    chatStore.messageList,
+                    info.sender,
+                    authStore.loginInfo.uin,
+                    info.message_id,
+                )
                 // 预发送消息刷新
                 if (fakeMsg != null) {
                     // 将这条消息直接替换掉
@@ -1304,6 +1309,7 @@ const msgFunctions = {
                     )
                     getMessageList(trueMsg).then((trueMsg) => {
                         if (trueMsg?.length == 1) {
+                            carryOptimisticImagePreviews(fakeMsg.message, trueMsg[0].message, toRaw)
                             // 使用消息对象引用直接更新，避免索引问题
                             fakeMsg.message = trueMsg[0].message
                             fakeMsg.raw_message = trueMsg[0].raw_message
@@ -2246,15 +2252,9 @@ function newMsg(_: string, data: any) {
         const isImportant = senderInfo?.class_id == 9999
 
         // 预发送消息填充 ============================================
-        // 列表内最近的一条 fake_msg（倒序查找）
-        let fakeMsg = null as any
-        for (let i = chatStore.messageList.length - 1; i > 0; i--) {
-            const msg = chatStore.messageList[i]
-            if (msg.fake_msg != undefined && sender == loginId) {
-                fakeMsg = msg
-                break
-            }
-        }
+        // 列表内对应的 fake_msg（仅限当前会话，优先按 message_id 匹配，否则倒序取最近一条）
+        const isCurrentChat = id == showId || info.target_id == showId
+        const fakeMsg = isCurrentChat ? findPendingFakeMessage(chatStore.messageList, sender, loginId, info.message_id) : null
         // 预发送消息刷新
         if (fakeMsg != null) {
             // 将这条消息直接替换掉
@@ -2265,6 +2265,7 @@ function newMsg(_: string, data: any) {
             )
             getMessageList(trueMsg).then((trueMsg) => {
                 if (trueMsg?.length == 1) {
+                    carryOptimisticImagePreviews(fakeMsg.message, trueMsg[0].message, toRaw)
                     // 使用消息对象引用直接更新，避免索引问题
                     fakeMsg.message = trueMsg[0].message
                     fakeMsg.raw_message = trueMsg[0].raw_message
@@ -2273,8 +2274,10 @@ function newMsg(_: string, data: any) {
                     fakeMsg.revoke = false
                 }
             })
-            // 移除最顶端的一条消息以被动刷新整个列表
-            chatStore.messageList.shift()
+            // 移除最顶端的一条消息以被动刷新整个列表（仅在不会误删当前消息时）
+            if (chatStore.messageList.length > 1 && chatStore.messageList[0] !== fakeMsg) {
+                chatStore.messageList.shift()
+            }
             return
         }
 
