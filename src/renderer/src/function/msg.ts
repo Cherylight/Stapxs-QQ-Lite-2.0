@@ -55,6 +55,7 @@ import {
 import { NotifyInfo } from './elements/system'
 import { Notify } from './notify'
 import { backend } from '@renderer/runtime/backend'
+import { resolvePokeNotice } from './utils/pokeUtil'
 import {
     canDisplayRecoveredMedia,
     dbRefreshImageUrl,
@@ -534,62 +535,9 @@ const noticeFunctions = {
     /**
      * 戳一戳
      */
-    poke: (_: string, msg: { [key: string]: any }) => {
-        const { $t } = app.config.globalProperties
-        const authStore = useAuthStore()
-        const chatStore = useChatStore()
-
-        const groupId = msg.group_id
-        const userIds = [msg.user_id, msg.target_id]
-        const info = msg.raw_info
-
-        // 如果的当前打开的会话
-        if (groupId == chatStore.chatInfo.show.id) {
-            let str = ''
-            const userInfo = [] as { txt: string; isMe: boolean }[]
-            // 用户列表
-            userIds.forEach((id) => {
-                if (id == authStore.loginInfo.uin) {
-                    userInfo.push({
-                        txt: $t('你'),
-                        isMe: true,
-                    })
-                } else {
-                    // 到群成员列表中去找这个人
-                    const user = chatStore.chatInfo.info.group_members.find(
-                        (item) => {
-                            return item.user_id == id
-                        },
-                    )
-                    if (user)
-                        userInfo.push({
-                            txt: `<span>${user.nickname}</span>`,
-                            isMe: false,
-                        })
-                }
-            })
-            // 遍历内容段
-            let getQQTimes = 0
-            info.forEach((item: any) => {
-                switch (item.type) {
-                    case 'img':
-                        str += `<img src="${backend.proxyUrl(item.src)}"/>`
-                        break
-                    case 'nor':
-                        str += item.txt
-                        break
-                    case 'qq': {
-                        str += userInfo[getQQTimes].txt
-                        getQQTimes++
-                    }
-                }
-            })
-            // 插入系统消息
-            msg.str = str
-            msg.pokeMe = userInfo[1].isMe
-            chatStore.messageList.push(msg)
-        }
-    },
+    poke: handlePokeNotice,
+    friend_poke: handlePokeNotice,
+    group_poke: handlePokeNotice,
 
     approve: (_: string, msg: { [key: string]: any }) => {
         const { $t } = app.config.globalProperties
@@ -1562,6 +1510,18 @@ const msgFunctions = {
     },
 
     /**
+     * 戳一戳回调
+     */
+    sendPoke: (_: string, msg: { [key: string]: any }) => {
+        if (msg?.status === 'failed') {
+            logger.error(
+                null,
+                `戳一戳发送失败: ${msg.wording || msg.message || msg.retcode}`,
+            )
+        }
+    },
+
+    /**
      * 获取 QQ 空间推送列表
      * @param _
      * @param msg
@@ -2389,6 +2349,31 @@ async function msgPreprocess(msg: any): Promise<any> {
         configurable: true,
     })
     return msg
+}
+
+function handlePokeNotice(_: string, msg: { [key: string]: any }) {
+    const { $t } = app.config.globalProperties
+    const authStore = useAuthStore()
+    const chatStore = useChatStore()
+    const contactStore = useContactStore()
+
+    const resolved = resolvePokeNotice(
+        msg,
+        chatStore.chatInfo.show,
+        authStore.loginInfo.uin,
+        {
+            groupMembers: chatStore.chatInfo.info.group_members,
+            friends: contactStore.userList,
+            selfLabel: $t('你'),
+            proxyUrl: (src) => backend.proxyUrl(src),
+        },
+    )
+    if (!resolved) return
+
+    msg.sub_type = 'poke'
+    msg.str = resolved.str
+    msg.pokeMe = resolved.pokeMe
+    chatStore.messageList.push(msg)
 }
 
 function revokeMsg(_: string, msg: any) {

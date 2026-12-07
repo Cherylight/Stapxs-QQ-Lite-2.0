@@ -576,6 +576,7 @@
 
 <script setup lang="ts">
 import { getUserAvatar } from '@renderer/function/utils/userAvatar'
+import { buildPokeRequest } from '@renderer/function/utils/pokeUtil'
 import app from '@renderer/main'
 import { i18n } from '@renderer/main'
 import SendUtil from '@renderer/function/sender'
@@ -3188,26 +3189,22 @@ function closeSearch() {
     scheduleResizeMainInput()
 }
 
-function sendPoke(userId: number) {
-    if (authStore.jsonMap.poke) {
-        let name = authStore.jsonMap.poke.name
-        if (
-            chat.show.type == 'user' &&
-            authStore.jsonMap.poke.private_name
-        ) {
-            name = authStore.jsonMap.poke.private_name
-        }
-        Connector.send(
-            name,
-            {
-                user_id: userId,
-                group_id: chat.show.id,
-            },
-            'sendPoke',
-        )
+function sendPoke(userId?: number) {
+    const request = buildPokeRequest(
+        authStore.jsonMap?.poke,
+        chat.show.type,
+        chat.show.id,
+        userId,
+    )
+    if (request) {
+        Connector.send(request.action, request.params, 'sendPoke')
     }
     tags.value.showMoreDetail = false
-    tags.value.menuDisplay.poke = false
+    if (tags.value.showMsgMenu) {
+        closeMsgMenu()
+    } else {
+        tags.value.menuDisplay.poke = false
+    }
 }
 
 function reedit(msgData: any) {
