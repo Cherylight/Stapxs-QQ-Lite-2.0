@@ -42,7 +42,7 @@
         </div>
         <div v-else-if="data.sub_type === 'poke'"
             class="note-notify note-base"
-            v-html="data.str + '<div class=\'space\'</div>'" />
+            v-html="data.str + '<div class=\'space\'></div>'" />
         <div v-else-if="data.sub_type === 'time' && data.time != undefined"
             class="note-time note-base">
             <a>{{ Intl.DateTimeFormat(
