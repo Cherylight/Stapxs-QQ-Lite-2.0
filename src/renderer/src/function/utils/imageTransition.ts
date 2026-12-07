@@ -14,6 +14,71 @@ export interface ReadyImageTransition {
 
 const optimisticImagePreviews = new WeakMap<object, string>()
 
+export function isTransitionableImageSegment(
+    segment: unknown,
+): segment is Record<string, any> {
+    return (
+        Boolean(segment) &&
+        typeof segment === 'object' &&
+        (segment as Record<string, any>).type === 'image' &&
+        (segment as Record<string, any>).file !== 'marketface'
+    )
+}
+
+export function getImageSegmentIdentity(
+    segments: unknown,
+    segmentIndex: number,
+): string | null {
+    if (!Array.isArray(segments) || segmentIndex < 0 || segmentIndex >= segments.length) {
+        return null
+    }
+    if (!isTransitionableImageSegment(segments[segmentIndex])) {
+        return null
+    }
+    let ordinal = 0
+    for (let i = 0; i < segmentIndex; i++) {
+        if (isTransitionableImageSegment(segments[i])) {
+            ordinal++
+        }
+    }
+    return `img-${ordinal}`
+}
+
+export function findImageSegmentByIdentity(
+    segments: unknown,
+    imageIdentity: string,
+): { segment: Record<string, any>; index: number } | null {
+    if (!Array.isArray(segments) || !imageIdentity.startsWith('img-')) {
+        return null
+    }
+    const targetOrdinal = Number(imageIdentity.slice(4))
+    if (!Number.isInteger(targetOrdinal) || targetOrdinal < 0) {
+        return null
+    }
+    let ordinal = 0
+    for (let i = 0; i < segments.length; i++) {
+        const seg = segments[i]
+        if (isTransitionableImageSegment(seg)) {
+            if (ordinal === targetOrdinal) {
+                return { segment: seg, index: i }
+            }
+            ordinal++
+        }
+    }
+    return null
+}
+
+export function getSegmentRenderKey(
+    stableMessageKey: string,
+    segments: unknown,
+    segmentIndex: number,
+): string {
+    const imageId = getImageSegmentIdentity(segments, segmentIndex)
+    return imageId
+        ? `${stableMessageKey}-${imageId}`
+        : `${stableMessageKey}-m-${segmentIndex}`
+}
+
 export function getStableMessageKey(
     msg: { fake_message_id?: string | number; message_id?: string | number } | undefined,
 ): string {
@@ -56,14 +121,8 @@ export function carryOptimisticImagePreviews(
     unwrap: <T>(value: T) => T = (value) => value,
 ) {
     if (!Array.isArray(previousSegments) || !Array.isArray(nextSegments)) return
-    const prevImages = previousSegments.filter(
-        (seg): seg is Record<string, any> =>
-            Boolean(seg) && typeof seg === 'object' && seg.type === 'image',
-    )
-    const nextImages = nextSegments.filter(
-        (seg): seg is Record<string, any> =>
-            Boolean(seg) && typeof seg === 'object' && seg.type === 'image',
-    )
+    const prevImages = previousSegments.filter(isTransitionableImageSegment)
+    const nextImages = nextSegments.filter(isTransitionableImageSegment)
     const count = Math.min(prevImages.length, nextImages.length)
     for (let i = 0; i < count; i++) {
         const prevPreview = getOptimisticImagePreview(prevImages[i], unwrap) ?? prevImages[i].url
@@ -79,8 +138,16 @@ export function resolveDisplayImageSrc(params: {
     loadedSrc?: string
     optimisticPreviewSrc?: string
     failedSrc?: string
+    preloadFailed?: boolean
 }): ImageDisplayDecision {
-    const { targetSrc, readyTransition, loadedSrc, optimisticPreviewSrc, failedSrc } = params
+    const {
+        targetSrc,
+        readyTransition,
+        loadedSrc,
+        optimisticPreviewSrc,
+        failedSrc,
+        preloadFailed = false,
+    } = params
 
     if (targetSrc && readyTransition && readyTransition.target === targetSrc) {
         return {
@@ -90,9 +157,25 @@ export function resolveDisplayImageSrc(params: {
         }
     }
 
-    const candidateFallback =
-        (loadedSrc && loadedSrc !== failedSrc ? loadedSrc : undefined) ??
-        (optimisticPreviewSrc && optimisticPreviewSrc !== failedSrc ? optimisticPreviewSrc : undefined)
+    const validOptimistic =
+        optimisticPreviewSrc && optimisticPreviewSrc !== failedSrc
+            ? optimisticPreviewSrc
+            : undefined
+    const validLoaded =
+        loadedSrc && loadedSrc !== failedSrc
+            ? loadedSrc
+            : undefined
+
+    let candidateFallback: string | undefined
+    if (validOptimistic) {
+        const canPreferLoaded =
+            validLoaded &&
+            (validLoaded === validOptimistic ||
+                (!validOptimistic.startsWith('data:') && validLoaded.startsWith('data:')))
+        candidateFallback = canPreferLoaded ? validLoaded : validOptimistic
+    } else if (!preloadFailed) {
+        candidateFallback = validLoaded
+    }
 
     if (!targetSrc) {
         if (candidateFallback) {
@@ -112,7 +195,7 @@ export function resolveDisplayImageSrc(params: {
     if (candidateFallback && candidateFallback !== targetSrc) {
         return {
             src: candidateFallback,
-            shouldPreloadTarget: true,
+            shouldPreloadTarget: !preloadFailed,
             isFallback: true,
         }
     }
@@ -125,9 +208,8 @@ export function resolveDisplayImageSrc(params: {
 }
 
 /**
- * Find the pending optimistic message to update when OneBot confirms a self-sent message.
- * Prefers an exact message_id match when available (e.g. rapid consecutive sends),
- * falling back to the most recent pending fake_msg.
+ * Find the pending optimistic message matching the exact server message_id.
+ * Never guesses another pending message so rapid consecutive sends cannot cross-contaminate.
  */
 export function findPendingFakeMessage<T extends Record<string, any>>(
     messageList: T[],
@@ -139,17 +221,99 @@ export function findPendingFakeMessage<T extends Record<string, any>>(
         return null
     }
     const targetId = messageId != null ? String(messageId) : ''
-    let fallback: T | null = null
+    if (!targetId) {
+        return null
+    }
     for (let i = messageList.length - 1; i >= 0; i--) {
         const candidate = messageList[i]
-        if (candidate?.fake_msg !== undefined) {
-            if (targetId && String(candidate.message_id) === targetId) {
-                return candidate
-            }
-            if (fallback === null) {
-                fallback = candidate
-            }
+        if (candidate?.fake_msg !== undefined && String(candidate.message_id) === targetId) {
+            return candidate
         }
     }
-    return fallback
+    return null
+}
+
+export function hasConfirmedOptimisticMessage(
+    messageList: Record<string, any>[],
+    messageId: unknown,
+): boolean {
+    if (messageId == null) return false
+    const targetId = String(messageId)
+    return messageList.some(
+        (item) =>
+            item?.fake_message_id !== undefined &&
+            item?.fake_msg === undefined &&
+            String(item.message_id) === targetId,
+    )
+}
+
+export function hasUnresolvedOptimisticMessage(
+    messageList: Record<string, any>[],
+): boolean {
+    return messageList.some((item) => item?.fake_msg === true)
+}
+
+export class PendingSelfNoticeBuffer<T> {
+    private entries = new Map<string, { value: T; timer: ReturnType<typeof setTimeout> | null }>()
+    private ttlMs: number
+
+    constructor(ttlMs = 2000) {
+        this.ttlMs = ttlMs
+    }
+
+    get size(): number {
+        return this.entries.size
+    }
+
+    stash(messageId: unknown, value: T, onExpire?: (value: T) => void) {
+        if (messageId == null) return
+        const key = String(messageId)
+        this.deleteWithTimer(key)
+        const timer = setTimeout(() => {
+            const current = this.entries.get(key)
+            if (!current) return
+            this.entries.delete(key)
+            onExpire?.(current.value)
+        }, this.ttlMs)
+        if (typeof timer === 'object' && timer !== null && typeof (timer as any).unref === 'function') {
+            (timer as any).unref()
+        }
+        this.entries.set(key, { value, timer })
+    }
+
+    take(messageId: unknown): T | undefined {
+        if (messageId == null) return undefined
+        const key = String(messageId)
+        const existing = this.entries.get(key)
+        if (!existing) return undefined
+        if (existing.timer !== null) clearTimeout(existing.timer)
+        this.entries.delete(key)
+        return existing.value
+    }
+
+    flushAll(onFlush: (value: T) => void) {
+        const drained = Array.from(this.entries.values())
+        for (const item of drained) {
+            if (item.timer !== null) clearTimeout(item.timer)
+        }
+        this.entries.clear()
+        for (const item of drained) {
+            onFlush(item.value)
+        }
+    }
+
+    clear() {
+        for (const item of this.entries.values()) {
+            if (item.timer !== null) clearTimeout(item.timer)
+        }
+        this.entries.clear()
+    }
+
+    private deleteWithTimer(key: string) {
+        const existing = this.entries.get(key)
+        if (existing) {
+            if (existing.timer !== null) clearTimeout(existing.timer)
+            this.entries.delete(key)
+        }
+    }
 }
