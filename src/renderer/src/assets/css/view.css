@@ -1741,14 +1741,17 @@ textarea:focus {
         flex-direction: column-reverse;
     }
     .main-body > div {
-        height: calc(100% - 75px);
+        height: calc(100% - 75px - var(--safe-area-bottom, 0px));
+        min-height: 0;
     }
     .main-body > ul {
         padding-top: 0 !important;
+        padding-bottom: var(--safe-area-bottom, 0px);
         justify-content: center;
         height: 75px !important;
         align-items: center;
         flex-direction: row;
+        flex-shrink: 0;
         min-width: 100% !important;
         z-index: 20;
     }
