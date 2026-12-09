@@ -253,6 +253,53 @@ export function hasUnresolvedOptimisticMessage(
     return messageList.some((item) => item?.fake_msg === true)
 }
 
+/**
+ * Reconcile a pending optimistic message when its server message_id is already present
+ * in messageList (e.g. a concurrent history trim/reload raced ahead of sendMsgBack).
+ * Returns the surviving confirmed item if a duplicate was removed, or null otherwise.
+ */
+export function reconcileOptimisticWithExisting<T extends Record<string, any>>(
+    messageList: T[],
+    matchedItem: T,
+    serverMessageId: unknown,
+    unwrap: <U>(value: U) => U = (value) => value,
+): T | null {
+    if (serverMessageId == null) return null
+    const targetId = String(serverMessageId)
+    const matchedIndex = messageList.indexOf(matchedItem)
+    if (matchedIndex === -1) return null
+
+    const existingIndex = messageList.findIndex(
+        (item) =>
+            item !== matchedItem &&
+            item?.message_id != null &&
+            String(item.message_id) === targetId,
+    )
+    if (existingIndex === -1) return null
+
+    const survivingItem = messageList[existingIndex]
+    const existingItem: Record<string, any> = survivingItem
+    const targetItem: Record<string, any> = matchedItem
+    carryOptimisticImagePreviews(targetItem.message, existingItem.message, unwrap)
+
+    if (existingIndex === matchedIndex - 1) {
+        targetItem.message_id = existingItem.message_id
+        targetItem.message = existingItem.message
+        targetItem.raw_message = existingItem.raw_message
+        targetItem.time = existingItem.time
+        targetItem.fake_msg = undefined
+        targetItem.revoke = false
+        messageList.splice(existingIndex, 1)
+        return matchedItem
+    }
+
+    if (existingItem.fake_message_id == null && targetItem.fake_message_id != null) {
+        existingItem.fake_message_id = targetItem.fake_message_id
+    }
+    messageList.splice(matchedIndex, 1)
+    return survivingItem
+}
+
 export class PendingSelfNoticeBuffer<T> {
     private entries = new Map<string, { value: T; timer: ReturnType<typeof setTimeout> | null }>()
     private ttlMs: number

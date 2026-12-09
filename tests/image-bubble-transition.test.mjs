@@ -13,6 +13,7 @@ import {
     hasUnresolvedOptimisticMessage,
     isUsableImagePreviewUrl,
     PendingSelfNoticeBuffer,
+    reconcileOptimisticWithExisting,
     resolveDisplayImageSrc,
 } from '../src/renderer/src/function/utils/imageTransition.ts'
 
@@ -285,10 +286,67 @@ test('MsgBody.vue and msg.ts wire stable image identities, seamless transitions,
     assert.match(msgBodySource, /@load="imageLoaded\(\$event, getImageIdentity\(Number\(index\)\)\)"/)
     assert.match(msgBodySource, /findImageSegmentByIdentity\(data\.message, imageId\)/)
 
-    // msg.ts carries optimistic previews in shared applyConfirmedFakeMessage and uses exact-ID + stash logic
+    // msg.ts carries optimistic previews in shared applyConfirmedFakeMessage and uses exact-ID + stash + dedupe logic
+    const chatSource = readFileSync(
+        new URL('../src/renderer/src/pages/Chat.vue', import.meta.url),
+        'utf8',
+    )
     assert.match(msgSource, /carryOptimisticImagePreviews\(fakeMsg\.message, parsedList\[0\]\.message, toRaw\)/)
     assert.match(msgSource, /pendingSelfNotices\.stash\(/)
     assert.match(msgSource, /pendingSelfNotices\.take\(msg\.message_id\)/)
     assert.match(msgSource, /hasConfirmedOptimisticMessage\(chatStore\.messageList, info\.message_id\)/)
     assert.match(msgSource, /item\.message_id == messageId \|\| item\.fake_message_id == messageId/)
+    assert.match(msgSource, /reconcileOptimisticWithExisting\(\s*chatStore\.messageList,\s*matchedItem,\s*msg\.message_id/)
+    assert.match(chatSource, /function maybeTrimOversizedList[\s\S]*?list\.some\(\(item\) => item\?\.fake_msg !== undefined\)/)
+})
+
+test('reconcileOptimisticWithExisting deduplicates concurrent history reload and preserves optimistic previews/key', () => {
+    // Adjacent tail duplicate (history reload landed right before matched optimistic message)
+    const fakeMsg = {
+        fake_message_id: 'uuid-1',
+        message_id: 'uuid-1',
+        fake_msg: true,
+        revoke: true,
+        message: [{ type: 'image', url: 'data:image/png;base64,AAA' }],
+        raw_message: '[图片]',
+        time: 100,
+    }
+    const confirmedFromHistory = {
+        message_id: '9001',
+        message: [{ type: 'image', url: 'https://nt.qq.com/9001.png' }],
+        raw_message: '[图片]',
+        time: 101,
+    }
+    const list1 = [{ message_id: '9000' }, confirmedFromHistory, fakeMsg]
+    const surviving1 = reconcileOptimisticWithExisting(list1, fakeMsg, 9001)
+    assert.equal(surviving1, fakeMsg)
+    assert.equal(list1.length, 2)
+    assert.equal(fakeMsg.message_id, '9001')
+    assert.equal(fakeMsg.fake_message_id, 'uuid-1')
+    assert.equal(fakeMsg.fake_msg, undefined)
+    assert.equal(fakeMsg.revoke, false)
+    assert.equal(getOptimisticImagePreview(fakeMsg.message[0]), 'data:image/png;base64,AAA')
+
+    // Non-adjacent duplicate (another peer message arrived after confirmedFromHistory2)
+    const fakeMsg2 = {
+        fake_message_id: 'uuid-2',
+        message_id: 'uuid-2',
+        fake_msg: true,
+        message: [{ type: 'image', url: 'data:image/png;base64,BBB' }],
+    }
+    const confirmedFromHistory2 = {
+        message_id: '9002',
+        message: [{ type: 'image', url: 'https://nt.qq.com/9002.png' }],
+    }
+    const list2 = [confirmedFromHistory2, { message_id: '9003' }, fakeMsg2]
+    const surviving2 = reconcileOptimisticWithExisting(list2, fakeMsg2, 9002)
+    assert.equal(surviving2, confirmedFromHistory2)
+    assert.deepEqual(list2.map((m) => m.message_id), ['9002', '9003'])
+    assert.equal(confirmedFromHistory2.fake_message_id, 'uuid-2')
+    assert.equal(getOptimisticImagePreview(confirmedFromHistory2.message[0]), 'data:image/png;base64,BBB')
+
+    // No duplicate -> returns null and leaves list untouched
+    const list3 = [{ message_id: '9004' }, fakeMsg2]
+    assert.equal(reconcileOptimisticWithExisting(list3, fakeMsg2, 9005), null)
+    assert.equal(list3.length, 2)
 })

@@ -118,6 +118,7 @@ import {
     hasConfirmedOptimisticMessage,
     hasUnresolvedOptimisticMessage,
     PendingSelfNoticeBuffer,
+    reconcileOptimisticWithExisting,
 } from './utils/imageTransition'
 
 const pendingSelfNotices = new PendingSelfNoticeBuffer<{ data: any; chatId: string | number }>(2000)
@@ -1036,18 +1037,36 @@ const msgFunctions = {
                 (item) => item.message_id == messageId || item.fake_message_id == messageId,
             )
             if (matchedItem) {
-                matchedItem.message_id = msg.message_id
-                if (matchedItem.fake_msg === true) {
-                    matchedItem.fake_msg = false
-                }
-                const stashed = pendingSelfNotices.take(msg.message_id)
-                if (stashed) {
-                    if (matchedItem.fake_msg !== undefined) {
-                        void applyConfirmedFakeMessage(matchedItem, stashed.data)
+                const deduplicated = reconcileOptimisticWithExisting(
+                    chatStore.messageList,
+                    matchedItem,
+                    msg.message_id,
+                    toRaw,
+                )
+                if (deduplicated) {
+                    pendingSelfNotices.take(msg.message_id)
+                    if (useSettingsStore().sysConfig.anti_recall === true) {
+                        antiRecallCache.rememberMessages(
+                            authStore.loginInfo.uin,
+                            [deduplicated],
+                            { type: chatStore.chatInfo.show.type, id: chatStore.chatInfo.show.id },
+                        )
                     }
                     needFetchSentMsg = false
-                } else if (matchedItem.fake_msg === undefined) {
-                    needFetchSentMsg = false
+                } else {
+                    matchedItem.message_id = msg.message_id
+                    if (matchedItem.fake_msg === true) {
+                        matchedItem.fake_msg = false
+                    }
+                    const stashed = pendingSelfNotices.take(msg.message_id)
+                    if (stashed) {
+                        if (matchedItem.fake_msg !== undefined) {
+                            void applyConfirmedFakeMessage(matchedItem, stashed.data)
+                        }
+                        needFetchSentMsg = false
+                    } else if (matchedItem.fake_msg === undefined) {
+                        needFetchSentMsg = false
+                    }
                 }
             } else {
                 const stashed = pendingSelfNotices.take(msg.message_id)

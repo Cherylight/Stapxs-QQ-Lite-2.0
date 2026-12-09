@@ -82,7 +82,7 @@ export function preserveTrailingLiveMessages<T extends Record<string, any>>(
         const item = currentList[i]
         const id = item?.message_id != null ? String(item.message_id) : ''
         if (id && replacementIds.has(id)) break
-        const isFake = item?.fake_msg === true
+        const isFake = item?.fake_msg !== undefined
         const time = Number(item?.time)
         const isRecentOrUnstamped =
             isFake ||

@@ -2936,7 +2936,13 @@ function markFirstLoadedMessagesRead() {
 }
 
 function maybeTrimOversizedList(wasPinned: boolean) {
-    if (list.length <= 200 || uiStore.nowGetHistory || !wasPinned || trimReloadPending) return
+    if (
+        list.length <= 200 ||
+        uiStore.nowGetHistory ||
+        !wasPinned ||
+        trimReloadPending ||
+        list.some((item) => item?.fake_msg !== undefined)
+    ) return
     trimReloadPending = true
     const info = {
         type: chat.show.type,
