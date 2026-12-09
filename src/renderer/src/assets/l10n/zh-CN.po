@@ -1975,3 +1975,9 @@ msgstr ""
 
 msgid "点击加载视频"
 msgstr ""
+
+msgid "关闭链接预览"
+msgstr ""
+
+msgid "开启后不再自动解析和显示消息中的链接预览卡片"
+msgstr ""

@@ -110,6 +110,7 @@ export const optDefault: { [key: string]: any } = {
     bubble_sort_user: true,
     session_display_mode: 'recent' as 'recent' | 'all',
     close_respond: false,
+    close_link_preview: false,
     msg_taill: '',
     quick_send: 'default',
     group_notice_type: 'none',

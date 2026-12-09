@@ -173,6 +173,21 @@
                 </label>
             </div>
             <div class="opt-item">
+                <div :class="checkDefault('close_link_preview')" />
+                <font-awesome-icon :icon="['fas', 'link-slash']" />
+                <div>
+                    <label for="opt-function-close-link-preview">{{ $t('关闭链接预览') }}</label>
+                    <span>{{ $t('开启后不再自动解析和显示消息中的链接预览卡片') }}</span>
+                </div>
+                <label class="ss-switch">
+                    <input id="opt-function-close-link-preview" v-model="settingsStore.sysConfig.close_link_preview"
+                        type="checkbox" name="close_link_preview" @change="save">
+                    <div>
+                        <div />
+                    </div>
+                </label>
+            </div>
+            <div class="opt-item">
                 <div :class="checkDefault('use_breakline')" />
                 <font-awesome-icon :icon="['fas', 'keyboard']" />
                 <div>

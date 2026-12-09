@@ -4,52 +4,8 @@ import { getApi, getForegroundToneGridFromImageUrl } from './systemUtil'
 import jp from 'jsonpath'
 
 export const linkView = {
-    async bilibili(url: string) {
-        const logger = new Logger()
-
-        const combinedQuantity = (numObj: any) => {
-            try {
-                const num = Number(numObj)
-                // 如果数量大于一万，返回为 xx 万
-                if(num / 10000 >= 1) {
-                    return (num / 10000).toFixed(1) + ' w'
-                } else if(num / 1000 >= 1) {
-                    return (num / 1000).toFixed(1) + ' k'
-                } else {
-                    return num.toString()
-                }
-            } catch (_) {
-                return numObj
-            }
-        }
-
-        const previewAPI = 'https://api.bilibili.com/x/web-interface/wbi/view?bvid='
-        const match = url.match(/bilibili.com\/video\/(BV[0-9a-zA-Z]+)/)
-        if (match) {
-            const bvid = match[1]
-            logger.info(`[linkView] 获取到 bilibili 链接：${bvid}`)
-            const data = await getApi(previewAPI + bvid)
-            if (data && data.code === 0) {
-                logger.info(`[linkView] 预览 bilibili 链接成功：${data.data.title}`)
-                const stat = data.data.stat
-                Object.keys(stat).forEach((key) => {
-                    stat[key] = combinedQuantity(stat[key])
-                })
-                return {
-                    type: 'bilibili',
-                    sub_type: 'video',
-                    url: url,
-                    data: {
-                        title: data.data.title,
-                        desc: data.data.desc,
-                        pic: data.data.pic,
-                        public: data.data.pubdate,
-                        owner: data.data.owner,
-                        stat: stat
-                    }
-                }
-            }
-        }
+    // 禁用 B 站链接直连解析：api.bilibili.com 在 Web 端受 CORS/403 拦截，会阻塞或拖慢消息队列加载
+    async bilibili(_url: string) {
         return null
     },
 

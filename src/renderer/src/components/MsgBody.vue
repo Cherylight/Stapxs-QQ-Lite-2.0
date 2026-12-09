@@ -321,7 +321,7 @@
                     <XmlSegComp v-else :id="data.message_id" :item="data.message.at(0)!.data" />
                 </template>
                 <!-- 链接预览框 -->
-                <div v-if="!isDebugMsg && pageViewInfo && Object.keys(pageViewInfo).length > 0"
+                <div v-if="!isDebugMsg && !settingsStore.sysConfig.close_link_preview && pageViewInfo && Object.keys(pageViewInfo).length > 0"
                     :class="'msg-link-view ' + linkViewStyle">
                     <template v-if="pageViewInfo.type == undefined">
                         <div :class="'bar' + (isMe ? ' me' : '')" />
@@ -1120,8 +1120,9 @@ async function parseText(index: number) {
     const reg = /(http|https):\/\/[\w\-_]+(\.[\w\-_]+)+([\w\-.,@?^=%&:/~+#]*[\w\-@?^=%&/~+#])?/gi
     text = text.replaceAll(reg, '<a href="" data-link="$&" onclick="return false">$&</a>')
     const linkList = text.match(reg)
-    if (linkList !== null && !gotLink.value && !isDebugMsg) {
+    if (linkList !== null && !gotLink.value && !isDebugMsg && !settingsStore.sysConfig.close_link_preview) {
         queueMicrotask(async() => {
+            if (settingsStore.sysConfig.close_link_preview === true) return
             gotLink.value = true
             const fistLink = linkList[0]
             let protocol = ''
@@ -1134,51 +1135,54 @@ async function parseText(index: number) {
             }
             sendStatEvent('link_view', { domain: domain })
 
-            let linkData = null as any
-            let finaLink = fistLink
             try {
-                finaLink = await backend.call('Onebot', 'sys:getFinalRedirectUrl', true, fistLink)
-                if(!finaLink) {
-                    finaLink = fistLink
-                }
-            } catch(_) { /**/ }
-            const showLinkList = {
-                bilibili: ['bilibili.com', 'b23.tv', 'bili2233.cn', 'acg.tv'],
-                music163: ['music.163.com', '163cn.tv'],
-            }
-            for (const key in showLinkList) {
-                if (showLinkList[key].some((item: string) => finaLink.includes(item))) {
-                    linkData = await linkView[key](finaLink)
-                }
-            }
-            if(!linkData) {
-                if (!backend.isWeb()) {
-                    let html = await backend.call('Onebot', 'sys:getHtml', true, finaLink)
-                    if(html) {
-                        const headEnd = html.indexOf('</head>')
-                        html = html.slice(0, headEnd)
-                        const ogRegex = /<meta\s+property="og:([^"]+)"\s+content="([^"]+)"\s*\/?>/g
-                        const ogTags = {} as {[key: string]: string}
-                        let match: string[] | null
-                        while ((match = ogRegex.exec(html)) !== null) {
-                            ogTags[`og:${match[1]}`] = match[2]
-                        }
-                        linkData = ogTags
+                let linkData = null as any
+                let finaLink = fistLink
+                try {
+                    finaLink = await backend.call('Onebot', 'sys:getFinalRedirectUrl', true, fistLink)
+                    if(!finaLink) {
+                        finaLink = fistLink
                     }
-                } else {
-                    const response = await fetch(`${import.meta.env.VITE_APP_LINK_VIEW}/${encodeURIComponent(fistLink)}`)
-                    if(response.ok) {
-                        const res = await response.json()
-                        if (res.status === undefined && Object.keys(res).length > 0) {
-                            linkData = res
-                        }
+                } catch(_) { /**/ }
+                const showLinkList = {
+                    music163: ['music.163.com', '163cn.tv'],
+                }
+                for (const key of Object.keys(showLinkList) as Array<keyof typeof showLinkList>) {
+                    if (showLinkList[key].some((item: string) => finaLink.includes(item))) {
+                        linkData = await linkView[key](finaLink)
                     }
                 }
-            }
+                if(!linkData) {
+                    if (!backend.isWeb()) {
+                        let html = await backend.call('Onebot', 'sys:getHtml', true, finaLink)
+                        if(html) {
+                            const headEnd = html.indexOf('</head>')
+                            html = html.slice(0, headEnd)
+                            const ogRegex = /<meta\s+property="og:([^"]+)"\s+content="([^"]+)"\s*\/?>/g
+                            const ogTags = {} as {[key: string]: string}
+                            let match: string[] | null
+                            while ((match = ogRegex.exec(html)) !== null) {
+                                ogTags[`og:${match[1]}`] = match[2]
+                            }
+                            linkData = ogTags
+                        }
+                    } else {
+                        const response = await fetch(`${import.meta.env.VITE_APP_LINK_VIEW}/${encodeURIComponent(fistLink)}`)
+                        if(response.ok) {
+                            const res = await response.json()
+                            if (res.status === undefined && Object.keys(res).length > 0) {
+                                linkData = res
+                            }
+                        }
+                    }
+                }
 
-            logger.add(LogType.DEBUG, 'Link View: ', linkData)
-            if(linkData) {
-                loadLinkPreview(protocol + domain, linkData)
+                logger.add(LogType.DEBUG, 'Link View: ', linkData)
+                if(linkData) {
+                    loadLinkPreview(protocol + domain, linkData)
+                }
+            } catch (err) {
+                logger.add(LogType.DEBUG, 'Link View failed: ', err)
             }
         })
     }
