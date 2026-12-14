@@ -97,22 +97,22 @@ test('option.ts, OptFunction.vue, MsgBody.vue, and msg.ts wire opt_no_auto_load_
     assert.ok(imageSwitchIndex !== -1 && videoSwitchIndex > imageSwitchIndex)
     assert.match(optFunctionSource, /v-model="settingsStore\.sysConfig\.opt_no_auto_load_video"/)
 
-    // Video message template uses v-if placeholder before v-else <video> (never v-show around <video>)
+    // Video message template uses v-if placeholder before v-else <InlineVideo> (never v-show around <video>)
     const videoBlockMatch = msgBodySource.match(
         /<template v-else-if="item\.type == 'video'">[\s\S]*?<\/template>/,
     )
     assert.ok(videoBlockMatch, 'video segment template block should exist')
     assert.match(videoBlockMatch[0], /<button v-if="shouldShowVideoPlaceholder\(item, Number\(index\)\)"/)
-    assert.match(videoBlockMatch[0], /<div v-else[\s\S]*?<video/)
+    assert.match(videoBlockMatch[0], /<div v-else[\s\S]*?<InlineVideo/)
     assert.doesNotMatch(videoBlockMatch[0], /v-show/)
 
-    // File video template puts placeholder before <video> and loadFileBase checks shouldAutoFetchFilePreview
+    // File video template puts placeholder before <InlineVideo> and loadFileBase checks shouldAutoFetchFilePreview
     const fileViewMatch = msgBodySource.match(
         /<div v-if="shouldShowFileView\(item, Number\(index\)\)"[\s\S]*?<\/div>\s*\r?\n\s*<\/div>\s*\r?\n\s*<template v-else-if="item\.type == 'video'">/,
     )
     assert.ok(fileViewMatch, 'file-view template block should exist')
     assert.match(fileViewMatch[0], /<button v-else-if="shouldShowFileVideoPlaceholder\(item, Number\(index\)\)"/)
-    assert.match(fileViewMatch[0], /<video v-else-if="isFileViewVideo\(fileView\)"/)
+    assert.match(fileViewMatch[0], /<InlineVideo v-else-if="isFileViewVideo\(fileView\)"/)
     assert.match(msgBodySource, /function loadFileBase[\s\S]*?shouldAutoFetchFilePreview\(/)
 
     // msg.ts loadFileBase resolves forward stack messages too

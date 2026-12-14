@@ -32,6 +32,7 @@ pub fn run() {
 
     // 初始化 Tauri 应用程序 ============
     tauri::Builder::default()
+        .manage(commands::sys::VideoFiles::default())
         .plugin(tauri_plugin_shell::init())
         .setup(|app| {
             let store =
@@ -228,6 +229,7 @@ pub fn run() {
             commands::sys::sys_get_final_redirect_url,
             commands::sys::sys_get_html,
             commands::sys::sys_get_api,
+            commands::sys::sys_open_video,
             commands::sys::sys_download,
             commands::sys::sys_cancel_download,
             commands::sys::sys_flush_on_message,
@@ -271,8 +273,13 @@ pub fn run() {
             commands::db::db_get_image,
             commands::db::db_clear_images,
         ])
-        .run(tauri::generate_context!())
-        .expect("error while running tauri application");
+        .build(tauri::generate_context!())
+        .expect("error while building tauri application")
+        .run(|app, event| {
+            if let tauri::RunEvent::Exit = event {
+                app.state::<commands::sys::VideoFiles>().clear();
+            }
+        });
 }
 
 /// 创建主窗体配置

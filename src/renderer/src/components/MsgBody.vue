@@ -209,13 +209,10 @@
                                         {{ isFileVideoPending(item, Number(index)) ? $t('加载中') : $t('点击加载视频') }}
                                     </span>
                                 </button>
-                                <video v-else-if="isFileViewVideo(fileView)"
-                                    playsinline controls muted
-                                    autoplay>
-                                    <source :src="fileView.url"
-                                        :type="'video/' + String(fileView.ext).toLowerCase()">
-                                    现在还有不支持 video tag 的浏览器吗？
-                                </video>
+                                <InlineVideo v-else-if="isFileViewVideo(fileView)"
+                                    :key="fileView.url"
+                                    :src="fileView.url"
+                                    :ext="String(fileView.ext).trim().toLowerCase()" />
                                 <span v-else-if="fileView?.url && ['txt', 'md'].includes(String(fileView.ext || '').toLowerCase()) && (item.size ?? item.file_size) < 2000000" class="txt">
                                     <a>&gt; {{ getFileItemName(item) }} - {{ $t('文件预览') }}</a>
                                     {{ getTxtUrl(fileView) }}{{ fileView.txt }}
@@ -233,12 +230,7 @@
                             </button>
                             <div v-else
                                 class="msg-video">
-                                <video playsinline controls muted
-                                    autoplay>
-                                    <source :src="item.url"
-                                        type="video/mp4">
-                                    现在还有不支持 video tag 的浏览器吗？
-                                </video>
+                                <InlineVideo :key="item.url" :src="item.url" ext="mp4" />
                             </div>
                         </template>
                         <template v-else-if="item.type == 'record'">
@@ -510,6 +502,7 @@ import {
 import JsonSegComp from './msg-component/JsonSegComp.vue'
 import XmlSegComp from './msg-component/XmlSegComp.vue'
 import VoiceMsg from './VoiceMsg.vue'
+import InlineVideo from './InlineVideo.vue'
 import QuotePreview from './QuotePreview.vue'
 import { addMusic, MusicInfo } from './MusicPlayer.vue'
 

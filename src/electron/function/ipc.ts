@@ -1,3 +1,6 @@
+import { createWriteStream, mkdtempSync, rmSync } from 'node:fs'
+import { pipeline } from 'node:stream/promises'
+import { randomUUID } from 'node:crypto'
 import Store from 'electron-store'
 import path from 'path'
 import os from 'os'
@@ -269,9 +272,36 @@ export function regIpcListener() {
         })
     }
 
+    let videoDir: string | undefined
+    app.once('will-quit', () => {
+        if (videoDir) {
+            try {
+                rmSync(videoDir, { recursive: true, force: true })
+            } catch {
+                // A player may still hold the file open on Windows.
+            }
+        }
+    })
+    ipcMain.handle('sys:openVideo', async (_, { url, ext }) => {
+        if (!['mp4', 'avi', 'mkv', 'flv'].includes(ext)) return false
+        let file: string | undefined
+        try {
+            if (!['http:', 'https:'].includes(new URL(url).protocol)) return false
+            videoDir ??= mkdtempSync(path.join(app.getPath('temp'), 'ssqq-video-'))
+            file = path.join(videoDir, randomUUID() + '.' + ext)
+            const response = await axios.get(url, { responseType: 'stream', timeout: 300000 })
+            await pipeline(response.data, createWriteStream(file, { flags: 'wx' }))
+            if (!await shell.openPath(file)) return true
+        } catch {
+            // Do not expose signed download URLs in IPC errors.
+        }
+        if (file) rmSync(file, { force: true })
+        return false
+    })
+
     ipcMain.on('sys:download', (_, args) => {
         logger.level = logLevel
-        logger.info('下载文件：' + args.downloadPath)
+        logger.info('下载文件：' + args.fileName)
 
         const downloadPath = args.downloadPath
         const fileName = args.fileName

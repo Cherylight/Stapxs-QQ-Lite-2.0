@@ -1119,6 +1119,21 @@ msgstr ""
 msgid "消息已撤回"
 msgstr "訊息已收回"
 
+msgid "正在准备视频…"
+msgstr "準備緊影片…"
+
+msgid "当前环境无法播放此视频"
+msgstr "目前環境播唔到呢段影片"
+
+msgid "在新标签页打开"
+msgstr "喺新分頁開啟"
+
+msgid "用系统播放器打开"
+msgstr "用系統播放器開啟"
+
+msgid "无法打开视频，请尝试下载"
+msgstr "開唔到影片，請試吓下載"
+
 msgid "跳转到引用消息"
 msgstr ""
 

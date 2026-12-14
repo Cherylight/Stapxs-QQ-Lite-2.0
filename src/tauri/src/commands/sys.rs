@@ -165,6 +165,53 @@ pub async fn sys_get_api(data: String) -> Result<Value, String> {
     }
 }
 
+// Tauri exits the process directly, so release temporary videos on RunEvent::Exit.
+#[derive(Default)]
+pub struct VideoFiles(Mutex<Vec<tempfile::TempPath>>);
+
+impl VideoFiles {
+    pub fn clear(&self) {
+        if let Ok(mut files) = self.0.lock() {
+            files.clear();
+        }
+    }
+}
+
+#[command]
+pub async fn sys_open_video(
+    app_handle: AppHandle,
+    videos: State<'_, VideoFiles>,
+    url: String,
+    ext: String,
+) -> Result<bool, ()> {
+    use tokio::io::AsyncWriteExt;
+
+    let url = reqwest::Url::parse(&url).map_err(|_| ())?;
+    if !matches!(url.scheme(), "http" | "https")
+        || !matches!(ext.as_str(), "mp4" | "avi" | "mkv" | "flv")
+    {
+        return Err(());
+    }
+    let mut response = Client::builder()
+        .timeout(Duration::from_secs(300))
+        .build().map_err(|_| ())?
+        .get(url).send().await.map_err(|_| ())?
+        .error_for_status().map_err(|_| ())?;
+    let (file, path) = tempfile::Builder::new()
+        .suffix(&format!(".{ext}"))
+        .tempfile().map_err(|_| ())?
+        .into_parts();
+    let mut file = tokio::fs::File::from_std(file);
+    while let Some(chunk) = response.chunk().await.map_err(|_| ())? {
+        file.write_all(&chunk).await.map_err(|_| ())?;
+    }
+    file.flush().await.map_err(|_| ())?;
+    drop(file);
+    app_handle.opener().open_path(path.to_str().ok_or(())?, None::<&str>).map_err(|_| ())?;
+    videos.inner().0.lock().map_err(|_| ())?.push(path);
+    Ok(true)
+}
+
 #[command]
 pub async fn sys_download(
     app_handle: AppHandle,
@@ -172,7 +219,7 @@ pub async fn sys_download(
     fileName: String,
     taskId: Option<String>,
 ) -> Result<(), String> {
-    info!("下载文件：{:?}", downloadPath);
+    info!("下载文件：{:?}", fileName);
 
     let folder = rfd::FileDialog::new()
         .pick_folder();
