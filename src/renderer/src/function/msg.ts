@@ -55,7 +55,6 @@ import {
 import { NotifyInfo } from './elements/system'
 import { Notify } from './notify'
 import { backend } from '@renderer/runtime/backend'
-import { resolvePokeNotice } from './utils/pokeUtil'
 import {
     canDisplayRecoveredMedia,
     dbRefreshImageUrl,
@@ -2399,28 +2398,8 @@ async function msgPreprocess(msg: any): Promise<any> {
 }
 
 function handlePokeNotice(_: string, msg: { [key: string]: any }) {
-    const { $t } = app.config.globalProperties
-    const authStore = useAuthStore()
-    const chatStore = useChatStore()
-    const contactStore = useContactStore()
-
-    const resolved = resolvePokeNotice(
-        msg,
-        chatStore.chatInfo.show,
-        authStore.loginInfo.uin,
-        {
-            groupMembers: chatStore.chatInfo.info.group_members,
-            friends: contactStore.userList,
-            selfLabel: $t('你'),
-            proxyUrl: (src) => backend.proxyUrl(src),
-        },
-    )
-    if (!resolved) return
-
     msg.sub_type = 'poke'
-    msg.str = resolved.str
-    msg.pokeMe = resolved.pokeMe
-    chatStore.messageList.push(msg)
+    useChatStore().rememberPoke(useAuthStore().loginInfo.uin, msg)
 }
 
 function revokeMsg(_: string, msg: any) {

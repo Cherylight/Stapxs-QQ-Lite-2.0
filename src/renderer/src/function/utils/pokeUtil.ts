@@ -118,31 +118,11 @@ export function resolvePokeNotice(
 ): ResolvedPokeNotice | null {
     if (!msg || !currentChat) return null
 
-    const groupId = toPositiveId(msg.group_id)
-    const currentChatId = toPositiveId(currentChat.id)
-    if (currentChatId === null) return null
-
     const effectiveSelfId = toPositiveId(selfId) ?? toPositiveId(msg.self_id)
-
-    if (groupId !== null) {
-        if (currentChat.type !== 'group' || groupId !== currentChatId) {
-            return null
-        }
-    } else {
-        if (currentChat.type !== 'user') {
-            return null
-        }
-        const participants = [msg.user_id, msg.sender_id, msg.target_id]
-            .map((id) => toPositiveId(id))
-            .filter((id): id is number => id !== null)
-        if (participants.length === 0) return null
-        const peerId =
-            participants.find((id) => !isSameId(id, effectiveSelfId)) ??
-            participants[0]
-        if (peerId !== currentChatId) {
-            return null
-        }
-    }
+    const target = pokeChat(msg, effectiveSelfId)
+    const currentChatId = toPositiveId(currentChat.id)
+    if (!target || target.type !== currentChat.type || target.id !== currentChatId) return null
+    const groupId = target.type === 'group' ? target.id : null
 
     const actorId = toPositiveId(msg.sender_id) ?? toPositiveId(msg.user_id)
     const targetId = toPositiveId(msg.target_id) ?? toPositiveId(msg.user_id)
@@ -227,4 +207,69 @@ export function resolvePokeNotice(
         str,
         pokeMe: userInfo[1].isMe,
     }
+}
+
+function pokeChat(msg: Record<string, any>, selfId: unknown) {
+    const group = toPositiveId(msg.group_id)
+    if (group !== null) return { type: 'group', id: group }
+    const participants = [msg.user_id, msg.sender_id, msg.target_id]
+        .map(toPositiveId)
+        .filter((id): id is number => id !== null)
+    const peer = participants.find(id => !isSameId(id, selfId)) ?? participants[0]
+    return peer ? { type: 'user', id: peer } : null
+}
+
+export interface PagePoke {
+    pokeKey: string
+    time: number
+    raw: Record<string, any>
+}
+
+// The caller owns this map for one page only. Repeated pokes in the same
+// second are distinct events, even when NapCat provides no message ID.
+export function createPokeCache(chats = new Map<string, PagePoke[]>()) {
+    let sequence = 0
+    function key(selfId: unknown, chat: PokeNoticeChatTarget) {
+        return String(selfId) + ':' + chat.type + ':' + chat.id
+    }
+    function remember(selfId: unknown, msg: Record<string, any>) {
+        const account = toPositiveId(selfId) ?? toPositiveId(msg.self_id)
+        if (!account || (toPositiveId(msg.self_id) && !isSameId(account, msg.self_id))) return
+        const chat = pokeChat(msg, account)
+        if (!chat) return
+        const id = key(account, chat)
+        const time = toPositiveId(msg.time) ?? Math.floor(Date.now() / 1000)
+        const entry = { pokeKey: 'poke:' + ++sequence, time, raw: msg }
+        const items = chats.get(id) ?? []
+        chats.delete(id)
+        chats.set(id, [...items.slice(-99), entry])
+        const oldest = chats.keys().next().value
+        if (chats.size > 100 && oldest) chats.delete(oldest)
+        return entry.pokeKey
+    }
+    function get(selfId: unknown, chat: PokeNoticeChatTarget) {
+        return chats.get(key(selfId, chat)) ?? []
+    }
+    return { remember, get }
+}
+
+// Preserve the original order of normal messages and the server's pagination
+// boundaries. Older pokes become visible when their page is loaded.
+export function withPagePokes(messages: any[], pokes: PagePoke[], selfId: number | string,
+    chat: PokeNoticeChatTarget, options: PokeNoticeOptions) {
+    if (!pokes.length) return messages
+    const start = Number(messages[0]?.time) || 0
+    const visible = pokes.filter(item => item.time >= start).sort((a, b) => a.time - b.time)
+    const result: any[] = []
+    let index = 0
+    for (const item of visible) {
+        const resolved = resolvePokeNotice(item.raw, chat, selfId, options)
+        if (!resolved) continue
+        while (index < messages.length && Number(messages[index].time) <= item.time) {
+            result.push(messages[index++])
+        }
+        result.push({ post_type: 'notice', sub_type: 'poke', notice_type: 'notify',
+            time: item.time, pokeKey: item.pokeKey, ...resolved })
+    }
+    return result.concat(messages.slice(index))
 }

@@ -73,7 +73,7 @@
 
     defineOptions({ name: 'NoticeBody' })
 
-    const props = defineProps(['data', 'id'])
+    const props = defineProps(['data', 'id', 'animatePoke'])
     defineEmits(['reedit'])
 
     const trueLang = getTrueLang()
@@ -119,6 +119,7 @@
     }
 
     onMounted(async () => {
+        const animatePoke = props.animatePoke
         let windowInfo = null as {
             x: number
             y: number
@@ -157,7 +158,7 @@
         // poke 通知创建对应的动画
         // PS：只有最后一条 poke 通知会触发动画，避免反复触发动画
         if (info.value.sub_type === 'poke' && info.value.pokeMe &&
-            info.value == chatStore.messageList[chatStore.messageList.length - 1]) {
+            animatePoke) {
                 let item = document.getElementById('app')
                 if (backend.isDesktop()) {
                     item = document.getElementById('notice-' + props.id)?.getElementsByClassName('space')[0] as HTMLElement

@@ -4,6 +4,8 @@ import test from 'node:test'
 import {
     buildPokeRequest,
     resolvePokeNotice,
+    createPokeCache,
+    withPagePokes,
 } from '../src/renderer/src/function/utils/pokeUtil.ts'
 
 test('buildPokeRequest omits group_id in private chat and preserves it in group chat', () => {
@@ -286,7 +288,8 @@ test('Chat.vue and msg.ts wire buildPokeRequest and resolvePokeNotice', () => {
         new URL('../src/renderer/src/function/msg.ts', import.meta.url),
         'utf8',
     )
-    assert.match(msgSource, /resolvePokeNotice\(/)
+    assert.match(msgSource, /rememberPoke\(/)
+    assert.match(chatSource, /withPagePokes\(/)
     assert.match(msgSource, /friend_poke:\s*handlePokeNotice/)
     assert.match(msgSource, /group_poke:\s*handlePokeNotice/)
     assert.match(msgSource, /sendPoke:\s*\(/)
@@ -297,4 +300,53 @@ test('Chat.vue and msg.ts wire buildPokeRequest and resolvePokeNotice', () => {
     assert.ok(handlePokeMatch, 'handlePokeNotice should exist in msg.ts')
     assert.match(handlePokeMatch[0], /\n\s*msg\.sub_type = 'poke'/)
     assert.doesNotMatch(handlePokeMatch[0], /if\s*\(!msg\.sub_type\)/)
+})
+
+test('page pokes survive history replacement without modifying pagination or empty records', () => {
+    const cache = createPokeCache()
+    const chat = { type: 'group', id: 12 }
+    const notice = { self_id: 7, group_id: 12, user_id: 9, target_id: 7, time: 22 }
+    cache.remember(7, notice)
+    cache.remember(7, notice)
+    cache.remember(7, { ...notice, time: 15 })
+    const render = messages => withPagePokes(messages, cache.get(7, chat), 7, chat, {})
+    const history = [{ message_id: 1, time: 20, message: [] }, { message_id: 2, time: 23 }]
+    const first = render(history)
+    assert.deepEqual(first.map(item => item.time), [20, 22, 22, 23])
+    assert.equal(first[0], history[0])
+    assert.equal(first[1].post_type, 'notice')
+    assert.equal(first[1].sub_type, 'poke')
+    assert.equal(first[1].pokeMe, true)
+    assert.notEqual(first[1].pokeKey, first[2].pokeKey)
+    assert.deepEqual(render([...history]), first)
+    assert.deepEqual(render([{ time: 10 }, ...history]).map(item => item.time), [10, 15, 20, 22, 22, 23])
+    assert.equal(history.length, 2)
+    assert.equal(render([]).length, 3)
+    assert.equal(withPagePokes(history, [], 7, chat, {}), history)
+})
+
+test('cached NapCat pokes are isolated by page, account, group and private peer', () => {
+    const cache = createPokeCache()
+    const peer = { type: 'user', id: 12 }
+    const group = { type: 'group', id: 12 }
+    const raw = { self_id: 7, user_id: 12, sender_id: 7, target_id: 12, time: 50 }
+    cache.remember('7', raw)
+    cache.remember(7, { ...raw, sender_id: 12, target_id: 7 })
+    cache.remember(7, { ...raw, self_id: 8 })
+    assert.deepEqual(cache.get(7, group), [])
+    assert.deepEqual(cache.get(8, peer), [])
+    assert.deepEqual(cache.get(7, { ...peer, id: 13 }), [])
+    const rows = withPagePokes([], cache.get(7, peer), 7, peer, {})
+    assert.deepEqual(rows.map(row => row.pokeMe), [false, true])
+    assert.deepEqual(createPokeCache().get(7, peer), [])
+})
+
+test('page cache evicts the oldest events and least recently updated chats', () => {
+    const cache = createPokeCache()
+    const peer = { type: 'user', id: 12 }
+    for (let time = 1; time <= 101; time++) cache.remember(7, { user_id: 12, target_id: 7, time })
+    assert.equal(cache.get(7, peer).length, 100)
+    assert.equal(cache.get(7, peer)[0].time, 2)
+    for (let group_id = 1; group_id <= 100; group_id++) cache.remember(7, { group_id, user_id: 12, target_id: 7 })
+    assert.deepEqual(cache.get(7, peer), [])
 })

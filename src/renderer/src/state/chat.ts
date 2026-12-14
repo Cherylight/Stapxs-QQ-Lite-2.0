@@ -1,6 +1,7 @@
 import { ChatInfoElem, MergeStackData } from '@renderer/function/elements/information'
 import { defineStore } from 'pinia'
-import { ref } from 'vue'
+import { nextTick, ref, shallowReactive } from 'vue'
+import { createPokeCache, type PagePoke } from '@renderer/function/utils/pokeUtil'
 
 export const useChatStore = defineStore('chat', () => {
     const chatInfo = ref<ChatInfoElem>({
@@ -19,6 +20,21 @@ export const useChatStore = defineStore('chat', () => {
         },
     })
 
+    // Keep notices out of persisted history, search results and pagination.
+    const pokes = createPokeCache(shallowReactive(new Map<string, PagePoke[]>()))
+    let livePoke: string | undefined
+    function rememberPoke(selfId: unknown, msg: Record<string, any>) {
+        const key = pokes.remember(selfId, msg)
+        if (!key) return
+        livePoke = key
+        void nextTick(() => {
+            if (livePoke === key) livePoke = undefined
+        })
+    }
+    function isLivePoke(key: string) {
+        return !!key && key === livePoke
+    }
+
     const messageList = ref<any[]>([])
     const mergeMsgStack = ref<MergeStackData[]>([])
     const mergeMessageList = ref<any[] | undefined>(undefined)
@@ -26,6 +42,9 @@ export const useChatStore = defineStore('chat', () => {
 
     return {
         chatInfo,
+        rememberPoke,
+        getPokes: pokes.get,
+        isLivePoke,
         messageList,
         mergeMsgStack,
         mergeMessageList,

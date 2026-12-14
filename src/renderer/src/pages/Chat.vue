@@ -90,10 +90,10 @@
                 <TransitionGroup ref="msgListGroup"
                     :name="settingsStore.sysConfig.opt_fast_animation || suppressListMoveAnimation ? '' : 'msglist'"
                     tag="div">
-                    <template v-for="(msgIndex, index) in list">
+                    <template v-for="(msgIndex, index) in displayList">
                         <!-- 时间戳 -->
                         <NoticeBody
-                            v-if="isShowTime(list[Number(index) - 1] ? list[Number(index) - 1].time : undefined, msgIndex.time)"
+                            v-if="isShowTime(displayList[Number(index) - 1]?.time, msgIndex.time)"
                             :key="'notice-time-' + (msgIndex.time / ( 4 * 60 )).toFixed(0)"
                             :data="{ sub_type: 'time', time: msgIndex.time }" />
                         <!-- [已删除]消息 -->
@@ -118,7 +118,9 @@
                         <!-- 其他通知消息 -->
                         <NoticeBody v-else-if="msgIndex.post_type === 'notice'"
                             :id="uuid()"
-                            :key="'notice-' + index"
+                            :key="msgIndex.pokeKey ?? ('notice-' + index)"
+                            :animate-poke="msgIndex === displayList[displayList.length - 1] &&
+                                chatStore.isLivePoke(msgIndex.pokeKey)"
                             :data="msgIndex"
                             @reedit="reedit" />
                     </template>
@@ -587,7 +589,7 @@
 
 <script setup lang="ts">
 import { getUserAvatar } from '@renderer/function/utils/userAvatar'
-import { buildPokeRequest } from '@renderer/function/utils/pokeUtil'
+import { buildPokeRequest, withPagePokes } from '@renderer/function/utils/pokeUtil'
 import app from '@renderer/main'
 import { i18n } from '@renderer/main'
 import SendUtil from '@renderer/function/sender'
@@ -601,6 +603,7 @@ import imageCompression from 'browser-image-compression'
 
 import {
     ref,
+    computed,
     watch,
     onMounted,
     onBeforeUnmount,
@@ -718,6 +721,19 @@ const settingsStore = useSettingsStore()
 const authStore = useAuthStore()
 const chatStore = useChatStore()
 const contactStore = useContactStore()
+const displayList = computed(() => {
+    const selfId = authStore.loginInfo.uin
+    const pokes = chatStore.getPokes(selfId, chat.show)
+    return withPagePokes(list, pokes, selfId, chat.show, {
+        groupMembers: chat.info.group_members,
+        friends: contactStore.userList,
+        selfLabel: $t('你'),
+        proxyUrl: src => backend.proxyUrl(src),
+    })
+})
+const displayedIds = () => displayList.value.map(item =>
+    item.pokeKey ?? (item.message_id + '_' + item.fake_msg),
+)
 const quotedMessages = useQuotedMessagesStore()
 const replyLoading = ref(false)
 let replyJump = 0
@@ -999,11 +1015,8 @@ onMounted(() => {
         return scrollAnchor.scrollToTarget(target, options)
     })
 
-    updateList(
-        list.map((item) => item.message_id + '_' + item.fake_msg),
-        [],
-    )
-    watch(() => list.map((item) => item.message_id + '_' + item.fake_msg),
+    updateList(displayedIds(), [])
+    watch(displayedIds,
         (newIds, oldIds = []) => {
             updateList(newIds, oldIds)
         },
@@ -3005,7 +3018,7 @@ function applyPostUpdateScroll(
     changeKind: ReturnType<typeof classifyMessageListChange>,
     wasPinned: boolean,
 ): boolean {
-    if (changeKind === 'initial') return applyInitialJumpOrBottom()
+    if (changeKind === 'initial' && list.length) return applyInitialJumpOrBottom()
     if (changeKind === 'prepend') {
         scrollAnchor.refreshObservers()
         scrollAnchor.reconcile()
@@ -3024,13 +3037,13 @@ function applyPostUpdateScroll(
 }
 
 function updateList(newIds: string[], oldIds: string[]) {
-    const newLength = newIds.length
     const oldLength = oldIds.length
-    const changeKind = classifyMessageListChange(oldIds, newIds)
-    if (newLength <= 200) {
+    const firstMessages = list.length > 0 && oldIds.every(id => id.startsWith('poke:'))
+    const changeKind = firstMessages ? 'initial' : classifyMessageListChange(oldIds, newIds)
+    if (list.length <= 200) {
         trimReloadPending = false
     }
-    if (oldLength == 0 && newLength > 0) {
+    if (firstMessages) {
         markFirstLoadedMessagesRead()
     }
 
@@ -3052,7 +3065,7 @@ function updateList(newIds: string[], oldIds: string[]) {
         const consumedInitialJump = newPan !== null ? applyPostUpdateScroll(changeKind, wasPinned) : false
         releaseMoveAnimationSuppress()
         chatImg.value = createMessageImageList(list, true, historyChatForView(chatStore.chatInfo.show))
-        if (!consumedInitialJump && chatStore.chatInfo.show?.jump) {
+        if (list.length && !consumedInitialJump && chatStore.chatInfo.show?.jump) {
             new Logger().debug('进入跳转至消息：' + chatStore.chatInfo.show.jump)
             scrollToMsgLocal('chat-' + chatStore.chatInfo.show.jump)
             chatStore.chatInfo.show.jump = undefined
