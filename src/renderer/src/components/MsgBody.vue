@@ -176,13 +176,10 @@
                                 class="file-view">
                                 <img v-if="['jpg', 'jpeg', 'png', 'gif', 'bmp', 'webp'].includes(data.fileView.ext)"
                                     :src="data.fileView.url">
-                                <video v-else-if="['mp4', 'avi', 'mkv', 'flv'].includes(data.fileView.ext)"
-                                    playsinline controls muted
-                                    autoplay>
-                                    <source :src="data.fileView.url"
-                                        :type="'video/' + data.fileView.ext">
-                                    现在还有不支持 video tag 的浏览器吗？
-                                </video>
+                                <InlineVideo v-else-if="['mp4', 'avi', 'mkv', 'flv'].includes(data.fileView.ext)"
+                                    :key="data.fileView.url"
+                                    :src="data.fileView.url"
+                                    :ext="data.fileView.ext" />
                                 <span v-else-if="['txt', 'md'].includes(data.fileView.ext) && (item.size ?? item.file_size) < 2000000" class="txt">
                                     <a>&gt; {{ item.name }} - {{ $t('文件预览') }}</a>
                                     {{ getTxtUrl(data.fileView) }}{{ data.fileView.txt }}
@@ -191,12 +188,7 @@
                         </div>
                         <div v-else-if="item.type == 'video'"
                             class="msg-video">
-                            <video playsinline controls muted
-                                autoplay>
-                                <source :src="item.url"
-                                    type="video/mp4">
-                                现在还有不支持 video tag 的浏览器吗？
-                            </video>
+                            <InlineVideo :key="item.url" :src="item.url" ext="mp4" />
                         </div>
                         <template v-else-if="item.type == 'record'">
                             <VoiceMsg
@@ -431,6 +423,7 @@ import { dbGetImage, hashUrl } from '@renderer/function/utils/localHistoryUtil'
 import JsonSegComp from './msg-component/JsonSegComp.vue'
 import XmlSegComp from './msg-component/XmlSegComp.vue'
 import VoiceMsg from './VoiceMsg.vue'
+import InlineVideo from './InlineVideo.vue'
 import QuotePreview from './QuotePreview.vue'
 import { addMusic, MusicInfo } from './MusicPlayer.vue'
 

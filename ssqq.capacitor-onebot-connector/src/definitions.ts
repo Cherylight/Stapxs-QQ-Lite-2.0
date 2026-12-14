@@ -24,5 +24,7 @@ export interface OnebotPlugin {
     getFinalRedirectUrl(options: { url: string }): Promise<{ url: string }>;
     getHtml(options: { url: string }): Promise<{ data: string }>;
     getApi(options: { url: string }): Promise<{ data: string }>;
+    openVideo(options: { url: string, ext: string }): Promise<{ success: boolean }>;
+    downloadVideo(options: { url: string, ext: string }): Promise<{ success: boolean }>;
     getImageData(options: { url: string }): Promise<{ data: string }>;
 }

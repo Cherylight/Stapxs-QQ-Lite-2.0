@@ -1,6 +1,18 @@
 package cn.stapxs.qqweb.connector;
 
 import android.util.Log;
+import android.app.DownloadManager;
+import android.content.Context;
+import android.content.Intent;
+import android.net.Uri;
+import android.os.Environment;
+import androidx.core.content.FileProvider;
+import java.io.File;
+import java.io.FileOutputStream;
+import java.io.InputStream;
+import okhttp3.OkHttpClient;
+import okhttp3.Request;
+import okhttp3.Response;
 
 import com.getcapacitor.JSObject;
 import com.getcapacitor.Plugin;
@@ -190,6 +202,62 @@ public class OnebotPlugin extends Plugin {
             ret.put("html", null);
             call.resolve(ret);
         }
+    }
+
+    private static final OkHttpClient videoClient = new OkHttpClient();
+
+    @PluginMethod
+    public void downloadVideo(PluginCall call) {
+        handleVideo(call, false);
+    }
+
+    @PluginMethod
+    public void openVideo(PluginCall call) {
+        handleVideo(call, true);
+    }
+
+    private void handleVideo(PluginCall call, boolean open) {
+        String url = call.getString("url", "");
+        String ext = call.getString("ext", "");
+        if (!url.matches("https?://.+") || !ext.matches("mp4|avi|mkv|flv")) {
+            call.reject("Invalid video");
+            return;
+        }
+        Context context = getContext();
+        new Thread(() -> {
+            File file = null;
+            try {
+                if (!open) {
+                    DownloadManager manager = (DownloadManager) context.getSystemService(Context.DOWNLOAD_SERVICE);
+                    manager.enqueue(new DownloadManager.Request(Uri.parse(url))
+                        .setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS,
+                            "video-" + System.currentTimeMillis() + "." + ext)
+                        .setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED));
+                } else {
+                    Request request = new Request.Builder().url(url).build();
+                    try (Response response = videoClient.newCall(request).execute()) {
+                        if (!response.isSuccessful() || response.body() == null) throw new IOException();
+                        file = File.createTempFile("video-", "." + ext, context.getCacheDir());
+                        try (InputStream in = response.body().byteStream();
+                             FileOutputStream out = new FileOutputStream(file)) {
+                            byte[] buffer = new byte[65536];
+                            int count;
+                            while ((count = in.read(buffer)) != -1) out.write(buffer, 0, count);
+                        }
+                    }
+                    Uri uri = FileProvider.getUriForFile(context, context.getPackageName() + ".fileprovider", file);
+                    context.startActivity(new Intent(Intent.ACTION_VIEW)
+                        .setDataAndType(uri, "video/*")
+                        .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_ACTIVITY_NEW_TASK));
+                }
+                JSObject result = new JSObject();
+                result.put("success", true);
+                call.resolve(result);
+            } catch (Exception ex) {
+                if (file != null) file.delete();
+                call.reject("Video unavailable");
+            }
+        }).start();
     }
 
     @PluginMethod

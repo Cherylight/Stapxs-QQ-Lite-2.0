@@ -1,4 +1,5 @@
 import Foundation
+import UIKit
 import Capacitor
 import os
 
@@ -7,7 +8,7 @@ import os
  */
 @available(iOS 14.0, *)
 @objc(OnebotPlugin)
-public class OnebotPlugin: CAPPlugin, CAPBridgedPlugin {
+public class OnebotPlugin: CAPPlugin, CAPBridgedPlugin, UIDocumentInteractionControllerDelegate {
     public let identifier = "OnebotPlugin"
     public let jsName = "Onebot"
     public let pluginMethods: [CAPPluginMethod] = [
@@ -25,6 +26,8 @@ public class OnebotPlugin: CAPPlugin, CAPBridgedPlugin {
         CAPPluginMethod(name: "getFinalRedirectUrl", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "getHtml", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "getApi", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "openVideo", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "downloadVideo", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "getImageData", returnType: CAPPluginReturnPromise)
     ]
     private let implementation = Onebot()
@@ -163,6 +166,66 @@ public class OnebotPlugin: CAPPlugin, CAPBridgedPlugin {
                 print("请求失败")
             }
         }
+    }
+
+    private var videoPreview: UIDocumentInteractionController?
+
+    public func documentInteractionControllerViewControllerForPreview(
+        _ controller: UIDocumentInteractionController
+    ) -> UIViewController {
+        bridge?.viewController ?? UIViewController()
+    }
+
+    @objc func openVideo(_ call: CAPPluginCall) {
+        handleVideo(call, open: true)
+    }
+
+    @objc func downloadVideo(_ call: CAPPluginCall) {
+        handleVideo(call, open: false)
+    }
+
+    private func handleVideo(_ call: CAPPluginCall, open: Bool) {
+        guard let url = URL(string: call.getString("url") ?? ""),
+              let scheme = url.scheme, ["http", "https"].contains(scheme),
+              let ext = call.getString("ext"), ["mp4", "avi", "mkv", "flv"].contains(ext) else {
+            call.reject("Invalid video")
+            return
+        }
+        URLSession.shared.downloadTask(with: url) { location, response, error in
+            guard error == nil, let location = location, let http = response as? HTTPURLResponse,
+                  (200..<300).contains(http.statusCode) else {
+                call.reject("Video unavailable")
+                return
+            }
+            let file = FileManager.default.temporaryDirectory
+                .appendingPathComponent(UUID().uuidString).appendingPathExtension(ext)
+            do {
+                try FileManager.default.moveItem(at: location, to: file)
+            } catch {
+                call.reject("Cannot save video")
+                return
+            }
+            DispatchQueue.main.async {
+                guard let host = self.bridge?.viewController else {
+                    call.reject("No active view")
+                    return
+                }
+                if open {
+                    let preview = UIDocumentInteractionController(url: file)
+                    preview.delegate = self
+                    self.videoPreview = preview
+                    if !preview.presentPreview(animated: true) &&
+                        !preview.presentOpenInMenu(from: host.view.bounds, in: host.view, animated: true) {
+                        call.reject("Cannot open video")
+                        return
+                    }
+                } else {
+                    let picker = UIDocumentPickerViewController(forExporting: [file], asCopy: true)
+                    host.present(picker, animated: true)
+                }
+                call.resolve(["success": true])
+            }
+        }.resume()
     }
 
     @objc func getImageData(_ call: CAPPluginCall) {
