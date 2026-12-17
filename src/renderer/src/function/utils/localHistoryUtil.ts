@@ -10,6 +10,7 @@ import { getMsgRawTxt } from './msgUtil'
 import { Logger } from '../base'
 import { useSettingsStore } from '@renderer/state/settings'
 import { useAuthStore } from '@renderer/state/auth'
+import { fillHistoryWindow, selectHistoryWindow } from './emptyHistory'
 import { antiRecallCache } from './antiRecall'
 import { canUseHistoryMedia, normalizeForwardSegments, type HistoryChat } from './messageMedia'
 
@@ -314,6 +315,18 @@ export async function dbRepairStoredForward(
     }, undefined, '[LocalHistory] dbRepairStoredForward 失败')
 }
 
+// SQLite excludes deleted rows, but an intercepted recall can still have
+// revoked=0 on disk. Apply the in-memory metadata before counting rows.
+async function dbHistoryWindow(
+    selfId: string | number, command: string, args: Record<string, unknown>, n: number,
+) {
+    const load = (count: number) => callDbRecordList(selfId, command, { ...args, n: count }, '[LocalHistory] ' + command)
+    if (n <= 0) return []
+    const rows = await load(n)
+    if (rows.length < n) return selectHistoryWindow(rows, n)
+    return await fillHistoryWindow(rows, n, load, () => String(useAuthStore().loginInfo.uin) === String(selfId)) ?? []
+}
+
 /**
  * 获取某会话最新 n 条本地消息（正序，revoked 消息不包含）。
  *
@@ -324,7 +337,7 @@ export async function dbGetLatest(
     chatId: number,
     n: number,
 ): Promise<any[]> {
-    return callDbRecordList(selfId, 'db:getLatest', { chatId, n }, '[LocalHistory] dbGetLatest 失败')
+    return dbHistoryWindow(selfId, 'db:getLatest', { chatId }, n)
 }
 
 /**
@@ -338,7 +351,7 @@ export async function dbGetBefore(
     messageId: string,
     n: number,
 ): Promise<any[]> {
-    return callDbRecordList(selfId, 'db:getBefore', { chatId, messageId, n }, '[LocalHistory] dbGetBefore 失败')
+    return dbHistoryWindow(selfId, 'db:getBefore', { chatId, messageId }, n)
 }
 
 /**
@@ -350,7 +363,7 @@ export async function dbGetBeforeByTime(
     beforeTime: number,
     n: number,
 ): Promise<any[]> {
-    return callDbRecordList(selfId, 'db:getBeforeByTime', { chatId, beforeTime, n }, '[LocalHistory] dbGetBeforeByTime 失败')
+    return dbHistoryWindow(selfId, 'db:getBeforeByTime', { chatId, beforeTime }, n)
 }
 
 /**

@@ -324,12 +324,13 @@ export class AntiRecallCache {
             result.map((m) => normalizeId(m?.message_id)).filter(Boolean),
         )
         const times = result
+            .filter(item => hasReadableContent(item) && !item.revoked && !item.recall_info)
             .map((m) => Number(m?.time))
             .filter((t) => Number.isFinite(t) && t > 0)
-        const minTime = times.length > 0 ? Math.min(...times) : -Infinity
-        const maxTime = times.length > 0 ? Math.max(...times) : Infinity
+        if (!times.length) return result
+        const minTime = Math.min(...times)
+        const maxTime = Math.max(...times)
         const isLatest = Boolean(options?.isLatestPage)
-        const isShortFullChat = isLatest && result.length < 20
 
         const injected: any[] = []
         for (const entry of this.recalledMessages.values()) {
@@ -342,7 +343,7 @@ export class AntiRecallCache {
                 continue
             }
             const t = Number(entry.message?.time)
-            const inWindow = result.length === 0? isLatest: (Number.isFinite(t) && (isShortFullChat || t >= minTime) && (isLatest || t <= maxTime))
+            const inWindow = Number.isFinite(t) && t >= minTime && (isLatest || t <= maxTime)
             if (inWindow) {
                 injected.push(cloneMessage(entry.message))
             }

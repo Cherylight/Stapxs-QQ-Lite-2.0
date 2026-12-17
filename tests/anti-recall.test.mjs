@@ -212,6 +212,7 @@ test('AntiRecallCache captures active & background recalls and restores history 
         'group',
         9001,
         [
+            { message_id: 'start', time: 990, message: [{ type: 'text', text: 'start' }] },
             {
                 post_type: 'message',
                 message_id: 'bg-1',
@@ -230,7 +231,7 @@ test('AntiRecallCache captures active & background recalls and restores history 
         { isLatestPage: true },
     )
 
-    assert.equal(restored.length, 3)
+    assert.equal(restored.length, 4)
     const restoredBg = restored.find((m) => m.message_id === 'bg-1')
     const restoredAct = restored.find((m) => m.message_id === 'act-1')
     assert.equal(restoredBg.revoked, true)

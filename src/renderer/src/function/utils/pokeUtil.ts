@@ -221,6 +221,7 @@ function pokeChat(msg: Record<string, any>, selfId: unknown) {
 
 export interface PagePoke {
     pokeKey: string
+    sequence: number
     time: number
     raw: Record<string, any>
 }
@@ -239,7 +240,8 @@ export function createPokeCache(chats = new Map<string, PagePoke[]>()) {
         if (!chat) return
         const id = key(account, chat)
         const time = toPositiveId(msg.time) ?? Math.floor(Date.now() / 1000)
-        const entry = { pokeKey: 'poke:' + ++sequence, time, raw: msg }
+        sequence++
+        const entry = { pokeKey: 'poke:' + sequence, sequence, time, raw: msg }
         const items = chats.get(id) ?? []
         chats.delete(id)
         chats.set(id, [...items.slice(-99), entry])
@@ -250,16 +252,20 @@ export function createPokeCache(chats = new Map<string, PagePoke[]>()) {
     function get(selfId: unknown, chat: PokeNoticeChatTarget) {
         return chats.get(key(selfId, chat)) ?? []
     }
-    return { remember, get }
+    return { remember, get, sequence: () => sequence }
 }
 
 // Preserve the original order of normal messages and the server's pagination
 // boundaries. Older pokes become visible when their page is loaded.
 export function withPagePokes(messages: any[], pokes: PagePoke[], selfId: number | string,
-    chat: PokeNoticeChatTarget, options: PokeNoticeOptions) {
+    chat: PokeNoticeChatTarget, options: PokeNoticeOptions,
+    start: number, pageStart: number,
+) {
     if (!pokes.length) return messages
-    const start = Number(messages[0]?.time) || 0
-    const visible = pokes.filter(item => item.time >= start).sort((a, b) => a.time - b.time)
+    const hasStart = Number.isFinite(start) && start > 0
+    const visible = pokes
+        .filter(item => hasStart ? item.time >= start : item.sequence > pageStart)
+        .sort((a, b) => a.time - b.time)
     const result: any[] = []
     let index = 0
     for (const item of visible) {

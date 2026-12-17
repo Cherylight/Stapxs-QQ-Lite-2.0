@@ -84,7 +84,7 @@ import {
     failUploadTask,
 } from '@renderer/components/FileManager.vue'
 import { getOneBotResponseError } from './utils/fileTransferUtil'
-import { expandEmptyHistoryPage, isEmptyHistoryPage, isEmptyHistoryRecord } from './utils/emptyHistory'
+import { fillHistoryWindow, HISTORY_PAGE_SIZE, isEmptyHistoryRecord, normalHistoryCount, selectHistoryWindow } from './utils/emptyHistory'
 import { antiRecallCache, isSelfRecallNotice, markMessageRevoked } from './utils/antiRecall'
 import { refreshFavicon } from './favicon'
 import { Img } from './model/img'
@@ -665,11 +665,11 @@ function handleChatHistoryResponse(
     if (!appendToTop) {
         // 无论是否有本地预填充，都以网络数据替换（保证最新消息不遗漏）
         const replaceExisting = echoList?.[2] === 'replace'
-        saveMsg(msg, undefined, isActiveRequest, false, true, replaceExisting).catch(onError)
+        saveMsg(msg, undefined, isActiveRequest, HISTORY_PAGE_SIZE, replaceExisting).catch(onError)
         return
     }
 
-    saveMsg(msg, 'top', isActiveRequest).then(() => {
+    saveMsg(msg, 'top', isActiveRequest, Number(echoList?.[2]) || HISTORY_PAGE_SIZE).then(() => {
         if (!isActiveRequest()) return
         const uiStore = useUIStore()
         uiStore.nowGetHistory = false
@@ -1823,22 +1823,20 @@ function saveClassInfo(
     settingsStore.classes = list
 }
 
-export async function appendHistoryForQuotedMessage(msg: any, isActive: () => boolean) {
+export async function appendHistoryForQuotedMessage(msg: any, isActive: () => boolean, count: number) {
     if (!isActive()) return
-    await saveMsg(msg, 'top', isActive, true)
+    await saveMsg(msg, 'top', isActive, count)
 }
 
 async function saveMsg(
     msg: any,
     append = undefined as undefined | string,
     isActive = () => true,
-    keepExisting = false,
-    expandEmpty = false,
+    limit = 0,
     replaceExisting = false,
 ) {
     if (!isActive()) return
-    const restoreMode = append === 'bottom' ? 'none' : (expandEmpty ? 'latest' : 'page')
-    let list = await normalizeMessagesFromPayload(msg, expandEmpty ? isActive : undefined, restoreMode)
+    let list = await normalizeMessagesFromPayload(msg, limit, isActive, append === undefined)
     if (!isActive() || list == undefined || !isSavedMessageForCurrentChat(list)) return
     const uiStore = useUIStore()
     const authStore = useAuthStore()
@@ -1858,7 +1856,7 @@ async function saveMsg(
             if (!antiRecall) revokeEmptyHistoryRecords(selfId, list)
         })
         .catch(error => logger.error(error as Error, '保存历史消息到本地失败'))
-    if (!applySavedMessages(list, append, keepExisting, replaceExisting)) return
+    if (!applySavedMessages(list, append, replaceExisting)) return
     chatStore.messageList.forEach(item => sendMsgAppendInfo(item))
     updateSavedHistoryPreview()
     if (hasBoundary) uiStore.historyBeforeTime = undefined
@@ -1871,6 +1869,7 @@ function revokeEmptyHistoryRecords(selfId: string | number, list: any[]) {
 }
 
 function isSavedMessageForCurrentChat(list: any[]): boolean {
+    if (!list.length) return true
     const infoList = getMsgData('message_info', list[0], msgPath.message_info)
     const info = infoList?.[0]
     const id = info?.group_id ?? info?.private_id
@@ -1878,7 +1877,7 @@ function isSavedMessageForCurrentChat(list: any[]): boolean {
 }
 
 function filterSavedHistory(list: any[], append: string | undefined, beforeTime: number): any[] {
-    // 被撤回的记录（message 为空）仍占用全量分页的条数，保留它们以便下一页请求能越过
+    // 混合加载只接入普通消息时间边界之前的历史（包含同秒记录）。
     if (append !== 'top' || !Number.isFinite(beforeTime)) return list
     return list.filter(item => Number.isFinite(Number(item.time)) && Number(item.time) <= beforeTime)
 }
@@ -1886,15 +1885,12 @@ function filterSavedHistory(list: any[], append: string | undefined, beforeTime:
 function applySavedMessages(
     list: any[],
     append: string | undefined,
-    keepExisting: boolean,
     replaceExisting = false,
 ): boolean {
     const uiStore = useUIStore()
-    const authStore = useAuthStore()
     const chatStore = useChatStore()
     const settings = useSettingsStore().sysConfig
-    const replaceFullPage = append === 'top' && !keepExisting && authStore.jsonMap.message_list?.pagerType === 'full'
-    const isAppend = append !== undefined && !replaceFullPage
+    const isAppend = append !== undefined
     if (isAppend && list.length === 0) {
         uiStore.canLoadHistory = false
         uiStore.historyBeforeTime = undefined
@@ -1908,7 +1904,9 @@ function applySavedMessages(
     }
     const mixed = settings.enable_local_history && settings.mixed_load_messages !== false
     const messages = isAppend || mixed ? mergeMessagesByIdAndTime(chatStore.messageList, list) : list
-    replaceMessageListInPlace(messages)
+    // A stale local prefill must not widen the latest network window.
+    const trim = !isAppend && mixed && normalHistoryCount(messages) > HISTORY_PAGE_SIZE
+    replaceMessageListInPlace(trim ? selectHistoryWindow(messages, HISTORY_PAGE_SIZE) : messages)
     return true
 }
 
@@ -1933,59 +1931,53 @@ function updateSavedHistoryPreview() {
 }
 
 async function normalizeMessagesFromPayload(
-    payload: any,
-    expandEmpty?: () => boolean,
-    restoreMode: 'latest' | 'page' | 'none' = expandEmpty ? 'latest' : 'page',
+    payload: any, limit: number, active: () => boolean, latest: boolean,
 ): Promise<any[] | undefined> {
-    const rawList = getMsgData('message_list', payload, msgPath.message_list)
     const map = useAuthStore().jsonMap
     const chat = useChatStore().chatInfo.show
     const selfId = useAuthStore().loginInfo.uin
-    const applyAntiRecall = async (items: any[] | undefined, isLatestPage: boolean): Promise<any[] | undefined> => {
-        if (!items || useSettingsStore().sysConfig.anti_recall !== true) return items
-        antiRecallCache.rememberMessages(selfId, items, { type: chat.type, id: chat.id })
-        if (restoreMode === 'none') {
-            return items.map((item) => antiRecallCache.applyRecallMetaIfKnown(selfId, item))
-        }
-        const restored = antiRecallCache.restoreRecalledInHistory(
-            selfId,
-            chat.type,
-            chat.id,
-            items,
-            { isLatestPage },
-        )
-        const processed = await Promise.all(
-            restored.map((item) => (item?._preprocessed ? item : msgPreprocess(item))),
-        )
-        processed.sort(compareMessageOrder)
-        return processed
+    const isActive = () => active() && useAuthStore().jsonMap === map
+    const antiRecall = useSettingsStore().sysConfig.anti_recall === true
+    const parse = async (data: any) => {
+        const items = await getMessageList(getMsgData('message_list', data, msgPath.message_list))
+        if (!items || !antiRecall) return items
+        return items.map(item => antiRecallCache.applyRecallMetaIfKnown(selfId, item))
     }
 
-    let list = await getMessageList(rawList)
-    list = await applyAntiRecall(list, restoreMode === 'latest')
-    if (!expandEmpty || map.message_list?.pagerType !== 'full' || !list || !isEmptyHistoryPage(list)) return list
-    // 首屏历史全部是被撤回的空记录时，向前扩大窗口直到出现可读消息
-    const isActive = () => expandEmpty() && useAuthStore().jsonMap === map
-    const action = chat.type === 'group' ? map.message_list.name : map.message_list.private_name
-    return expandEmptyHistoryPage(list, async count => {
-        try {
-            const response = await Connector.callRawApi(action ?? 'get_chat_history', {
-                group_id: chat.type === 'group' ? chat.id : undefined,
-                user_id: chat.type !== 'group' ? chat.id : undefined,
-                message_id: 0,
-                count,
-            }, 10000)
-            if (!isActive()) return undefined
-            if (response?.status !== 'ok' || Number(response.retcode ?? 0) !== 0 || response.data == null) {
-                throw new Error('Empty history expansion failed')
+    let list = await parse(payload)
+    if (!list || !isActive()) return undefined
+    if (limit && map.message_list?.pagerType === 'full') {
+        const action = chat.type === 'group' ? map.message_list.name : map.message_list.private_name
+        list = await fillHistoryWindow(list, limit, async (count, cursor) => {
+            try {
+                const response = await Connector.callRawApi(action ?? 'get_chat_history', {
+                    group_id: chat.type === 'group' ? chat.id : undefined,
+                    user_id: chat.type !== 'group' ? chat.id : undefined,
+                    ...(cursor ? { message_seq: cursor } : { message_id: 0 }),
+                    count,
+                }, 10000)
+                if (!isActive()) return undefined
+                if (response?.status !== 'ok' || Number(response.retcode ?? 0) !== 0 || response.data == null) {
+                    throw new Error('History expansion failed')
+                }
+                return await parse(response)
+            } catch (error) {
+                if (isActive()) logger.error(error as Error, '补充普通历史消息失败')
+                return undefined
             }
-            const expanded = await getMessageList(getMsgData('message_list', response, msgPath.message_list))
-            return applyAntiRecall(expanded, true)
-        } catch (error) {
-            if (isActive()) logger.error(error as Error, '加载被撤回消息之前的历史失败')
-            return undefined
-        }
-    }, isActive)
+        }, isActive, map.name === 'NapCat.Onebot')
+    }
+    if (!isActive() || !list) return undefined
+    if (!antiRecall) return list
+    antiRecallCache.rememberMessages(selfId, list, { type: chat.type, id: chat.id })
+    if (!limit) return list
+    const restored = antiRecallCache.restoreRecalledInHistory(selfId, chat.type, chat.id, list, {
+        isLatestPage: latest || map.message_list?.pagerType === 'full',
+    })
+    const processed = await Promise.all(
+        restored.map(item => item?._preprocessed ? item : msgPreprocess(item)),
+    )
+    return processed.sort(compareMessageOrder)
 }
 
 export async function normalizeMessagesForPreview(payload: any): Promise<any[]> {

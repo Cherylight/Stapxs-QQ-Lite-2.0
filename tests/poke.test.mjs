@@ -309,7 +309,7 @@ test('page pokes survive history replacement without modifying pagination or emp
     cache.remember(7, notice)
     cache.remember(7, notice)
     cache.remember(7, { ...notice, time: 15 })
-    const render = messages => withPagePokes(messages, cache.get(7, chat), 7, chat, {})
+    const render = messages => withPagePokes(messages, cache.get(7, chat), 7, chat, {}, Number(messages[0]?.time), cache.sequence())
     const history = [{ message_id: 1, time: 20, message: [] }, { message_id: 2, time: 23 }]
     const first = render(history)
     assert.deepEqual(first.map(item => item.time), [20, 22, 22, 23])
@@ -321,8 +321,8 @@ test('page pokes survive history replacement without modifying pagination or emp
     assert.deepEqual(render([...history]), first)
     assert.deepEqual(render([{ time: 10 }, ...history]).map(item => item.time), [10, 15, 20, 22, 22, 23])
     assert.equal(history.length, 2)
-    assert.equal(render([]).length, 3)
-    assert.equal(withPagePokes(history, [], 7, chat, {}), history)
+    assert.equal(render([]).length, 0)
+    assert.equal(withPagePokes(history, [], 7, chat, {}, 20, 0), history)
 })
 
 test('cached NapCat pokes are isolated by page, account, group and private peer', () => {
@@ -336,7 +336,7 @@ test('cached NapCat pokes are isolated by page, account, group and private peer'
     assert.deepEqual(cache.get(7, group), [])
     assert.deepEqual(cache.get(8, peer), [])
     assert.deepEqual(cache.get(7, { ...peer, id: 13 }), [])
-    const rows = withPagePokes([], cache.get(7, peer), 7, peer, {})
+    const rows = withPagePokes([], cache.get(7, peer), 7, peer, {}, NaN, 0)
     assert.deepEqual(rows.map(row => row.pokeMe), [false, true])
     assert.deepEqual(createPokeCache().get(7, peer), [])
 })

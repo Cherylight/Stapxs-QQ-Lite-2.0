@@ -45,6 +45,7 @@ import {
     Ref,
 } from 'vue'
 import { sendMsgRaw } from './msgUtil'
+import { HISTORY_PAGE_SIZE } from './emptyHistory'
 import { dbGetLatest } from './localHistoryUtil'
 import { withDownloadFileName } from './fileTransferUtil'
 import { toggleAccountSessionId } from './sessionUtil'
@@ -158,6 +159,7 @@ export async function loadHistory(
 
     if (clearBeforeLoad) {
         chatStore.messageList = []
+        chatStore.startPokePage()
     }
     uiStore.nowGetHistory = false
     uiStore.canLoadHistory = true
@@ -173,7 +175,7 @@ export async function loadHistory(
         const localMsgs = await dbGetLatest(
             authStore.loginInfo.uin,
             info.id,
-            20,
+            HISTORY_PAGE_SIZE,
         )
         if (!historyRequestTracker.isActive(
             request.generation,
@@ -193,14 +195,13 @@ export async function loadHistory(
     if (!loadHistoryMessage(
         info.id,
         info.type,
-        20,
+        HISTORY_PAGE_SIZE,
         createHistoryEcho(
             'getChatHistoryFist',
             request,
             clearBeforeLoad ? undefined : 'replace',
         ),
         0,
-        !clearBeforeLoad,
     )) {
         new PopInfo().add(
             PopType.ERR,
@@ -217,7 +218,6 @@ export function loadHistoryMessage(
     count = 20,
     echo?: string,
     messageId: string | number = 0,
-    ignoreExistingCount = false,
 ) {
     const authStore = useAuthStore()
     const chatStore = useChatStore()
@@ -228,7 +228,6 @@ export function loadHistoryMessage(
         echo = createHistoryEcho('getChatHistoryFist', request)
     }
     let name: string
-    const fullPage = authStore.jsonMap.message_list?.pagerType == 'full'
     if (authStore.jsonMap.message_list && type != 'group') {
         name = authStore.jsonMap.message_list.private_name
     } else {
@@ -241,7 +240,7 @@ export function loadHistoryMessage(
             group_id: type == 'group' ? id : undefined,
             user_id: type != 'group' ? id : undefined,
             message_id: messageId,
-            count: fullPage && !ignoreExistingCount ? chatStore.messageList.length + count : count,
+            count: authStore.jsonMap.name === 'NapCat.Onebot' ? Math.min(count, 100) : count,
         },
         echo,
     )
@@ -264,7 +263,7 @@ export function loadMoreHistoryMessages(
         Number(request.id),
         request.type,
         count,
-        createHistoryEcho('getChatHistory', request),
+        createHistoryEcho('getChatHistory', request, count),
         messageId,
     )
 }

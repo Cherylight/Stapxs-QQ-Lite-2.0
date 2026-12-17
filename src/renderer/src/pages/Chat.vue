@@ -589,6 +589,7 @@
 
 <script setup lang="ts">
 import { getUserAvatar } from '@renderer/function/utils/userAvatar'
+import { HISTORY_PAGE_SIZE, isNormalHistoryMessage, normalHistoryCount } from '@renderer/function/utils/emptyHistory'
 import { buildPokeRequest, withPagePokes } from '@renderer/function/utils/pokeUtil'
 import app from '@renderer/main'
 import { i18n } from '@renderer/main'
@@ -721,15 +722,18 @@ const settingsStore = useSettingsStore()
 const authStore = useAuthStore()
 const chatStore = useChatStore()
 const contactStore = useContactStore()
+const ordinaryCount = computed(() => normalHistoryCount(list))
+const firstOrdinary = computed(() => list.find(isNormalHistoryMessage))
 const displayList = computed(() => {
     const selfId = authStore.loginInfo.uin
+    const start = Number(firstOrdinary.value?.time)
     const pokes = chatStore.getPokes(selfId, chat.show)
     return withPagePokes(list, pokes, selfId, chat.show, {
         groupMembers: chat.info.group_members,
         friends: contactStore.userList,
         selfLabel: $t('你'),
         proxyUrl: src => backend.proxyUrl(src),
-    })
+    }, start, chatStore.getPokePageStart())
 })
 const displayedIds = () => displayList.value.map(item =>
     item.pokeKey ?? (item.message_id + '_' + item.fake_msg),
@@ -1248,11 +1252,12 @@ async function loadMoreHistory(reply?: { isActive: () => boolean }) {
     if (!reply) {
         scrollAnchor.setPinnedToBottom(false)
     }
-    const firstMsgId = list[0].message_id
-    const firstMsgTime = Number(list[0]?.time)
+    const first = firstOrdinary.value ?? list[0]
+    const firstMsgId = first.message_id
+    const firstMsgTime = Number(first.time)
     const fullPage =
         authStore.jsonMap.message_list?.pagerType == 'full'
-    const fullPageSize = fullPage? Math.min(chatStore.messageList.length + 20, 100): 20
+    const fullPageSize = fullPage ? ordinaryCount.value + HISTORY_PAGE_SIZE : HISTORY_PAGE_SIZE
     const useMixedHistory =
         settingsStore.sysConfig.enable_local_history &&
         settingsStore.sysConfig.mixed_load_messages !== false
@@ -1317,7 +1322,7 @@ async function requestQuotedHistoryPage(action: string, params: Record<string, u
         if (response?.status !== 'ok' || Number(response.retcode ?? 0) !== 0 || response.data == null) {
             throw new Error('History request failed')
         }
-        await appendHistoryForQuotedMessage(response, isActive)
+        await appendHistoryForQuotedMessage(response, isActive, Number(params.count))
         return isActive()
     } catch (error) {
         if (isActive()) {
@@ -1371,7 +1376,7 @@ async function jumpToQuotedMessage(messageId: string) {
                 const target = document.getElementById(messageId)
                 return target !== null && pan.contains(target)
             },
-            boundary: () => list[0]?.message_id == null ? undefined : String(list[0].message_id),
+            boundary: () => firstOrdinary.value?.message_id == null ? undefined : String(firstOrdinary.value.message_id),
             loadOlder: () => loadMoreHistory({ isActive }),
             rendered: async () => { await nextTick() },
         })
@@ -2950,7 +2955,7 @@ function markFirstLoadedMessagesRead() {
 
 function maybeTrimOversizedList(wasPinned: boolean) {
     if (
-        list.length <= 200 ||
+        ordinaryCount.value <= 200 ||
         uiStore.nowGetHistory ||
         !wasPinned ||
         trimReloadPending ||
@@ -3040,7 +3045,7 @@ function updateList(newIds: string[], oldIds: string[]) {
     const oldLength = oldIds.length
     const firstMessages = list.length > 0 && oldIds.every(id => id.startsWith('poke:'))
     const changeKind = firstMessages ? 'initial' : classifyMessageListChange(oldIds, newIds)
-    if (list.length <= 200) {
+    if (ordinaryCount.value <= 200) {
         trimReloadPending = false
     }
     if (firstMessages) {

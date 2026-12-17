@@ -22,6 +22,11 @@ export const useChatStore = defineStore('chat', () => {
 
     // Keep notices out of persisted history, search results and pagination.
     const pokes = createPokeCache(shallowReactive(new Map<string, PagePoke[]>()))
+    const pageStart = ref(0)
+    function startPokePage() {
+        pageStart.value = pokes.sequence()
+    }
+
     let livePoke: string | undefined
     function rememberPoke(selfId: unknown, msg: Record<string, any>) {
         const key = pokes.remember(selfId, msg)
@@ -42,6 +47,8 @@ export const useChatStore = defineStore('chat', () => {
 
     return {
         chatInfo,
+        startPokePage,
+        getPokePageStart: () => pageStart.value,
         rememberPoke,
         getPokes: pokes.get,
         isLivePoke,
