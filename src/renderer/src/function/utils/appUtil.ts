@@ -45,7 +45,7 @@ import {
     Ref,
 } from 'vue'
 import { sendMsgRaw } from './msgUtil'
-import { HISTORY_PAGE_SIZE } from './emptyHistory'
+import { HISTORY_PAGE_SIZE, historyPageParams } from './emptyHistory'
 import { dbGetLatest } from './localHistoryUtil'
 import { withDownloadFileName } from './fileTransferUtil'
 import { toggleAccountSessionId } from './sessionUtil'
@@ -239,8 +239,7 @@ export function loadHistoryMessage(
         {
             group_id: type == 'group' ? id : undefined,
             user_id: type != 'group' ? id : undefined,
-            message_id: messageId,
-            count: authStore.jsonMap.name === 'NapCat.Onebot' ? Math.min(count, 100) : count,
+            ...historyPageParams(authStore.jsonMap.name, messageId, count),
         },
         echo,
     )

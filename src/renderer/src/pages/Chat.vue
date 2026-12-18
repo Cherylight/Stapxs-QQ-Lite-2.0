@@ -589,7 +589,7 @@
 
 <script setup lang="ts">
 import { getUserAvatar } from '@renderer/function/utils/userAvatar'
-import { HISTORY_PAGE_SIZE, isNormalHistoryMessage, normalHistoryCount } from '@renderer/function/utils/emptyHistory'
+import { HISTORY_PAGE_SIZE, historyPageParams, isNormalHistoryMessage, normalHistoryCount, olderHistoryCount } from '@renderer/function/utils/emptyHistory'
 import { buildPokeRequest, withPagePokes } from '@renderer/function/utils/pokeUtil'
 import app from '@renderer/main'
 import { i18n } from '@renderer/main'
@@ -1227,7 +1227,7 @@ function chatScroll(event: Event, pass: boolean) {
     scrollAnchor.handleScroll()
     const body = event.target as HTMLDivElement
     if (
-        body.scrollTop === 0 &&
+        body.scrollTop <= 1 &&
         body.scrollHeight > body.clientHeight + 1 &&
         !scrollAnchor.isPinnedToBottom() &&
         list.length > 0 &&
@@ -1257,7 +1257,7 @@ async function loadMoreHistory(reply?: { isActive: () => boolean }) {
     const firstMsgTime = Number(first.time)
     const fullPage =
         authStore.jsonMap.message_list?.pagerType == 'full'
-    const fullPageSize = fullPage ? ordinaryCount.value + HISTORY_PAGE_SIZE : HISTORY_PAGE_SIZE
+    const pageSize = olderHistoryCount(authStore.jsonMap.name, fullPage, ordinaryCount.value)
     const useMixedHistory =
         settingsStore.sysConfig.enable_local_history &&
         settingsStore.sysConfig.mixed_load_messages !== false
@@ -1273,7 +1273,7 @@ async function loadMoreHistory(reply?: { isActive: () => boolean }) {
     // are independent of this navigation and must not outlive its ownership.
     if (useMixedHistory && !reply) {
         const localHistory = loadLocalOlderHistory(firstMsgId, firstMsgTime)
-        const networkHistory = loadMoreHistoryMessages(firstMsgId, fullPageSize)
+        const networkHistory = loadMoreHistoryMessages(firstMsgId, pageSize)
         await localHistory
         return networkHistory
     }
@@ -1289,10 +1289,9 @@ async function loadMoreHistory(reply?: { isActive: () => boolean }) {
     const params = {
         group_id: type == 'group' ? id : undefined,
         user_id: type != 'group' ? id : undefined,
-        message_id: firstMsgId,
-        count: fullPageSize,
+        ...historyPageParams(authStore.jsonMap.name, firstMsgId, pageSize),
     }
-    if (!reply) return loadMoreHistoryMessages(firstMsgId, fullPageSize)
+    if (!reply) return loadMoreHistoryMessages(firstMsgId, pageSize)
     return requestQuotedHistoryPage(name ?? 'get_chat_history', params, reply.isActive)
 }
 
@@ -1433,8 +1432,7 @@ function fillSeqGaps(anchorMsgIds: string[], historyRequest: HistoryRequest) {
             {
                 group_id: type == 'group' ? id : undefined,
                 user_id: type != 'group' ? id : undefined,
-                message_id: anchorMsgId,
-                count: 20,
+                ...historyPageParams(authStore.jsonMap.name, anchorMsgId, HISTORY_PAGE_SIZE),
             },
             createHistoryEcho(
                 'getChatHistoryGapFill',

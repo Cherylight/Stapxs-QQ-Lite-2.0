@@ -1,5 +1,19 @@
 export const HISTORY_PAGE_SIZE = 20
 
+// NapCat uses the OneBot message ID as message_seq. Without reverse_order
+// the cursor points toward newer messages. The response includes the anchor.
+export function historyPageParams(backend: string, messageId: string | number, count: number) {
+    if (backend === 'NapCat.Onebot' && messageId && String(messageId) !== '0') {
+        return { message_seq: String(messageId), reverse_order: true, count }
+    }
+    return { message_id: messageId, count }
+}
+
+export function olderHistoryCount(backend: string, full: boolean, loaded: number) {
+    if (backend === 'NapCat.Onebot') return HISTORY_PAGE_SIZE + 1
+    return full ? loaded + HISTORY_PAGE_SIZE : HISTORY_PAGE_SIZE
+}
+
 export function isEmptyHistoryRecord(message: any): boolean {
     return Array.isArray(message?.message) && message.message.length === 0
 }

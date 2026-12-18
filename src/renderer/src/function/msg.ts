@@ -84,7 +84,7 @@ import {
     failUploadTask,
 } from '@renderer/components/FileManager.vue'
 import { getOneBotResponseError } from './utils/fileTransferUtil'
-import { fillHistoryWindow, HISTORY_PAGE_SIZE, isEmptyHistoryRecord, normalHistoryCount, selectHistoryWindow } from './utils/emptyHistory'
+import { fillHistoryWindow, HISTORY_PAGE_SIZE, historyPageParams, isEmptyHistoryRecord, normalHistoryCount, selectHistoryWindow } from './utils/emptyHistory'
 import { antiRecallCache, isSelfRecallNotice, markMessageRevoked } from './utils/antiRecall'
 import { refreshFavicon } from './favicon'
 import { Img } from './model/img'
@@ -1953,8 +1953,7 @@ async function normalizeMessagesFromPayload(
                 const response = await Connector.callRawApi(action ?? 'get_chat_history', {
                     group_id: chat.type === 'group' ? chat.id : undefined,
                     user_id: chat.type !== 'group' ? chat.id : undefined,
-                    ...(cursor ? { message_seq: cursor } : { message_id: 0 }),
-                    count,
+                    ...historyPageParams(map.name, cursor ?? 0, count),
                 }, 10000)
                 if (!isActive()) return undefined
                 if (response?.status !== 'ok' || Number(response.retcode ?? 0) !== 0 || response.data == null) {
@@ -1972,7 +1971,7 @@ async function normalizeMessagesFromPayload(
     antiRecallCache.rememberMessages(selfId, list, { type: chat.type, id: chat.id })
     if (!limit) return list
     const restored = antiRecallCache.restoreRecalledInHistory(selfId, chat.type, chat.id, list, {
-        isLatestPage: latest || map.message_list?.pagerType === 'full',
+        isLatestPage: latest || (map.name !== 'NapCat.Onebot' && map.message_list?.pagerType === 'full'),
     })
     const processed = await Promise.all(
         restored.map(item => item?._preprocessed ? item : msgPreprocess(item)),

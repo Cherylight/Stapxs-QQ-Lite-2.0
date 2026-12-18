@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { fillHistoryWindow, normalHistoryCount, selectHistoryWindow } from '../src/renderer/src/function/utils/emptyHistory.ts'
+import { fillHistoryWindow, historyPageParams, olderHistoryCount, normalHistoryCount, selectHistoryWindow } from '../src/renderer/src/function/utils/emptyHistory.ts'
 import { AntiRecallCache } from '../src/renderer/src/function/utils/antiRecall.ts'
 import { createPokeCache, withPagePokes } from '../src/renderer/src/function/utils/pokeUtil.ts'
 
@@ -71,4 +71,38 @@ test('duplicate pages stop, stale responses are discarded, and full ordinary pag
     }, () => current), undefined)
     assert.deepEqual(await fillHistoryWindow(range(3), 20, () => assert.fail(), active), range(3))
     assert.deepEqual(await fillHistoryWindow(range(20), 20, () => assert.fail(), active), range(20))
+})
+
+test('natural NapCat pagination moves backward beyond the latest 100 raw rows including recalls', async () => {
+    const backend = 'NapCat.Onebot'
+    const rows = range(300).map(row => row.time % 25 ? row : { ...row, message: [] })
+    const load = async (count, id) => {
+        const params = historyPageParams(backend, id ?? 0, count)
+        // Without a cursor NapCat can only return the most recent 100 rows.
+        if (!params.message_seq) return rows.slice(-Math.min(count, 100))
+        const index = rows.findIndex(row => String(row.message_id) === params.message_seq)
+        assert.ok(index >= 0)
+        return params.reverse_order
+            ? rows.slice(Math.max(0, index + 1 - count), index + 1)
+            : rows.slice(index, index + count)
+    }
+    const visible = await fillHistoryWindow(await load(20), 20, load, active, true)
+    for (let page = 1; page <= 10; page++) {
+        const anchor = visible[0].message_id
+        const size = olderHistoryCount(backend, true, normalHistoryCount(visible))
+        assert.equal(size, 21)
+        const older = await fillHistoryWindow(await load(size, anchor), size, load, active, true)
+        assert.equal(older.at(-1).message_id, anchor)
+        visible.unshift(...older.slice(0, -1))
+        assert.equal(normalHistoryCount(visible), (page + 1) * 20)
+        assert.ok(visible[0].message_id < anchor)
+    }
+    assert.deepEqual(visible, rows.slice(-visible.length))
+})
+
+test('non-NapCat history keeps its own pagination mode and initial requests have no cursor', () => {
+    assert.deepEqual(historyPageParams('NapCat.Onebot', 0, 20), { message_id: 0, count: 20 })
+    assert.deepEqual(historyPageParams('SnowLuma', 42, 20), { message_id: 42, count: 20 })
+    assert.equal(olderHistoryCount('SnowLuma', false, 120), 20)
+    assert.equal(olderHistoryCount('full', true, 120), 140)
 })
