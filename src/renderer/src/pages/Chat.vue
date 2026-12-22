@@ -600,7 +600,7 @@ import MsgBody from '@renderer/components/MsgBody.vue'
 import NoticeBody from '@renderer/components/NoticeBody.vue'
 import FacePan from '@renderer/components/FacePan.vue'
 import MergePan from '@renderer/components/MergePan.vue'
-import imageCompression from 'browser-image-compression'
+import { readChatImage } from '@renderer/function/utils/chatImage'
 
 import {
     ref,
@@ -2826,30 +2826,19 @@ async function setImg(file: File | null) {
     if (!file.type.includes('image/')) return
     if (file.size === 0) return
 
-    if (file.size > 3145728) {
-        const options = { maxSizeMB: 3, useWebWorker: true }
-        try {
+    const { id: chatId, type } = chatStore.chatInfo.show
+    let dataURL: string
+    try {
+        dataURL = await readChatImage(file, () => {
             popInfo.add(PopType.INFO, $t('正在压缩图片 ……'))
-            const compressedFile = await imageCompression(file, options)
-            new Logger().add(
-                LogType.INFO,
-                '图片压缩成功，原大小：' +
-                    file.size / 1024 / 1024 +
-                    ' MB，压缩后大小：' +
-                    compressedFile.size / 1024 / 1024 +
-                    ' MB',
-            )
-            await setImg(compressedFile)
-        } catch (error) {
-            new Logger().error(error as Error, '图片压缩失败')
-            popInfo.add(PopType.INFO, $t('压缩图片失败'))
-        }
+        })
+    } catch (error) {
+        new Logger().error(error as Error, '图片压缩失败')
+        popInfo.add(PopType.INFO, $t('压缩图片失败'))
         return
     }
-
-    // 读取完成后再一起写入占位和图片：读取期间发送的草稿不会带走占位，
-    // 读取结果也不会落进之后的消息
-    const dataURL = await fileToDataURL(file)
+    // 图片读取完成后再一起写入占位和图片，避免进入其他会话。
+    if (chatStore.chatInfo.show.id !== chatId || chatStore.chatInfo.show.type !== type) return
     const id = sendCache.value.length
     const data = {
         type: 'text',
@@ -2860,20 +2849,6 @@ async function setImg(file: File | null) {
         msgObj: data,
     })
     imgCache.value.set(id, dataURL)
-}
-
-async function fileToDataURL(file: File): Promise<string> {
-    return new Promise((resolve, reject) => {
-        const reader = new FileReader()
-        reader.onload = function(event) {
-            if (!event.target) reject(new Error('读取文件失败'))
-            else resolve(event.target.result as string)
-        }
-        reader.onerror = function(error) {
-            reject(error)
-        }
-        reader.readAsDataURL(file)
-    })
 }
 
 function toMainInput() {

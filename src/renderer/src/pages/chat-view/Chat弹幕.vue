@@ -332,6 +332,7 @@
 </template>
 
 <script lang="ts" setup>
+    import { readChatImage } from '@renderer/function/utils/chatImage'
     import vueDanmaku from 'vue3-danmaku'
 
     import { ref, onMounted, watch, useTemplateRef, nextTick } from 'vue'
@@ -458,28 +459,18 @@
         }
     }
 
-    function setImg(blob: File | null) {
-        const popInfo = new PopInfo()
-        if (
-            blob !== null &&
-            blob.type.indexOf('image/') >= 0 &&
-            blob.size !== 0
-        ) {
-            if (blob.size < 3145728) {
-                // 转换为 Base64
-                const reader = new FileReader()
-                reader.readAsDataURL(blob)
-                reader.onloadend = () => {
-                    const base64data = reader.result as string
-                    if (base64data !== null) {
-                        // 记录图片信息
-                        // 只要你内存够猛，随便 cache 图片，这边就不做限制了
-                        imgCache.value.push(base64data)
-                    }
-                }
-            } else {
-                popInfo.add(PopType.INFO, $t('图片过大'))
-            }
+    async function setImg(blob: File | null) {
+        if (!blob?.size || !blob.type.startsWith('image/')) return
+        const pop = new PopInfo()
+        const { id, type } = chatStore.chatInfo.show
+        try {
+            const dataURL = await readChatImage(blob, () => {
+                pop.add(PopType.INFO, $t('正在压缩图片 ……'))
+            })
+            if (chatStore.chatInfo.show.id !== id || chatStore.chatInfo.show.type !== type) return
+            imgCache.value.push(dataURL)
+        } catch {
+            pop.add(PopType.INFO, $t('压缩图片失败'))
         }
     }
 
