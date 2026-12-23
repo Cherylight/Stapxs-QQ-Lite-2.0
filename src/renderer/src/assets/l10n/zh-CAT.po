@@ -334,3 +334,6 @@ msgstr ""
 
 msgid "跳转到引用消息"
 msgstr ""
+
+msgid "表情回应失败"
+msgstr ""

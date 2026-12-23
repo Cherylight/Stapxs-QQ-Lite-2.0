@@ -1,0 +1,78 @@
+export type Reaction = { id: number, count: number, mine: boolean }
+type Id = string | number
+type Like = { emoji_id: Id, count?: Id, likes_cnt?: Id }
+type Notice = {
+    self_id?: Id
+    group_id: Id
+    message_id: Id
+    user_id?: Id
+    is_add?: boolean
+    likes: Like[]
+}
+
+function emojiId(value: Id) {
+    if (value == null || !/^\d+$/.test(String(value))) return
+    const id = Number(value)
+    if (id > 0x10ffff || (id >= 0xd800 && id <= 0xdfff)) return
+    return id
+}
+
+type ActiveChat = {
+    chatInfo: { show: { type: string, id: Id } }
+    messageList: { message_id: Id, emoji_like?: Reaction[] }[]
+}
+
+export function applyReaction(chat: ActiveChat, self: Id, event: Notice, fetchMessage?: () => Promise<any>) {
+    const { show } = chat.chatInfo
+    if (show.type !== 'group' || String(show.id) !== String(event.group_id)) return
+    const message = chat.messageList.find(item => String(item.message_id) === String(event.message_id))
+    if (!message) return
+    if (!self || !event.group_id || event.message_id == null || !Array.isArray(event.likes)) return
+    if (event.self_id != null && String(self) !== String(event.self_id)) return
+    const mine = String(self) === String(event.user_id)
+    const add = event.is_add !== false
+    const byId = new Map(message.emoji_like?.map(item => [item.id, item]))
+    const changed = new Set<number>()
+    for (const like of event.likes) {
+        const id = emojiId(like?.emoji_id)
+        if (id == null) continue
+        const prev = byId.get(id)
+        const total = Number(like.count ?? like.likes_cnt)
+        // A successful send can arrive before or after the self notice.
+        if (!Number.isFinite(total) && mine && !!prev?.mine === add) continue
+        const delta = add ? 1 : -1
+        const validTotal = Number.isSafeInteger(total) && (total > 0 || (!add && total === 0))
+        const count = validTotal ? total : (prev?.count ?? 0) + delta
+        if (count > 0) byId.set(id, { id, count, mine: mine ? add : !!prev?.mine })
+        else byId.delete(id)
+        changed.add(id)
+    }
+    if (!changed.size) return
+    message.emoji_like = [...byId.values()]
+    // NapCat notices contain only changed emoji. Refresh totals for this live message.
+    if (!fetchMessage) return
+    const rows = message.emoji_like
+    const isCurrent = () => message.emoji_like === rows && chat.messageList.includes(message)
+    setTimeout(async () => {
+        if (!isCurrent()) return
+        try {
+            const msg = await fetchMessage()
+            if (!isCurrent() || String(msg?.group_id) !== String(event.group_id) ||
+                String(msg.message_id) !== String(event.message_id) || !Array.isArray(msg.emoji_likes_list)) return
+            const snapshot = new Map<number, Reaction>()
+            for (const like of msg.emoji_likes_list) {
+                const id = emojiId(like?.emoji_id)
+                const count = Number(like.likes_cnt)
+                if (id == null || !Number.isSafeInteger(count) || count <= 0) continue
+                snapshot.set(id, { id, count, mine: !!byId.get(id)?.mine })
+            }
+            // The QQ client may still be returning a pre-event snapshot.
+            for (const id of changed) {
+                if (snapshot.has(id) !== byId.has(id)) return
+            }
+            message.emoji_like = [...snapshot.values()]
+        } catch {
+            // Keep the realtime notice when get_msg is unavailable.
+        }
+    }, 400)
+}

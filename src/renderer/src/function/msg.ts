@@ -42,6 +42,7 @@ import {
 } from '@renderer/function/utils/appUtil'
 import { reactive, markRaw } from 'vue'
 import { PopInfo, PopType, Logger, LogType } from './base'
+import { applyReaction } from './utils/reactions'
 import { Connector, login, saveConnectionToHistory } from './connect'
 import {
     GroupFileElem,
@@ -463,16 +464,17 @@ const noticeFunctions = {
     /**
      * 表情回应
      */
-    group_msg_emoji_like: (_: string, msg: { [key: string]: any }) => {
-        const chatStore = useChatStore()
-        const msgId = msg.message_id
-        const emojiList = msg.likes
-        // 寻找消息
-        chatStore.messageList.forEach((item, index) => {
-            if (item.message_id === msgId) {
-                chatStore.messageList[index].emoji_like = emojiList
-            }
-        })
+    group_msg_emoji_like: (_, msg) => {
+        const auth = useAuthStore()
+        const self = auth.loginInfo.uin ?? msg.self_id
+        const { group_id, message_id, user_id, self_id, is_add, likes } = msg
+        applyReaction(useChatStore(), self, { group_id, message_id, user_id, self_id, is_add, likes },
+            auth.jsonMap?.name === 'NapCat.Onebot' ? async () => {
+                if (String(auth.loginInfo.uin) !== String(self)) return
+                const response = await Connector.callRawApi('get_msg', { message_id }, 5000)
+                return response?.data
+            } : undefined,
+        )
     },
 
     /**
@@ -1425,46 +1427,6 @@ const msgFunctions = {
         }
         // “显示全部会话”会包含 recent_contact 之外的群；限流补取这些群的最后一条历史。
         groupPreviewHydrator.scheduleMissingSessions()
-    },
-
-    /**
-     * 表情回应后处理
-     */
-    SendRespondBack: (
-        _: string,
-        __: { [key: string]: any },
-        echoList: string[],
-    ) => {
-        const chatStore = useChatStore()
-        const msgId = echoList[1]
-        const id = Number(echoList[2])
-        // 从消息列表中找到这条消息
-        chatStore.messageList.forEach((item, index) => {
-            if (item.message_id === msgId) {
-                if (chatStore.messageList[index].emoji_like) {
-                    // 寻找有没有 emoji_id 相同的
-                    let hasAdd = false
-                    chatStore.messageList[index].emoji_like.forEach(
-                        (item: { emoji_id: number; count: number }) => {
-                            if (item.emoji_id == id) {
-                                item.count++
-                                hasAdd = true
-                            }
-                        },
-                    )
-                    if (!hasAdd) {
-                        chatStore.messageList[index].emoji_like.push({
-                            emoji_id: id,
-                            count: 1,
-                        })
-                    }
-                } else {
-                    chatStore.messageList[index].emoji_like = [
-                        { emoji_id: id, count: 1 },
-                    ]
-                }
-            }
-        })
     },
 
     /**
