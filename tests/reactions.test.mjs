@@ -74,3 +74,28 @@ test('late refresh cannot overwrite a newer notice or restore a reloaded message
         if (reload) assert.equal(chat.messageList[0].emoji_like, undefined)
     }
 })
+
+for (const [before, after] of [[1, 2], [2, 1]]) {
+    test(`stale get_msg cannot undo a ${before} -> ${after} notice`, async t => {
+        t.mock.timers.enable({ apis: ['setTimeout'] })
+        const chat = activeChat()
+        applyReaction(chat, 1, { ...notice, likes: [{ emoji_id: 66, count: before }] })
+        applyReaction(chat, 1, {
+            ...notice, is_add: after > before, likes: [{ emoji_id: 66, count: after }],
+        }, async () => ({ ...notice, emoji_likes_list: [{ emoji_id: 66, likes_cnt: before }] }))
+        t.mock.timers.tick(400)
+        await Promise.resolve()
+        assert.deepEqual(chat.messageList[0].emoji_like, [{ id: 66, count: after, mine: after > before }])
+    })
+}
+
+test('a snapshot can correct an estimate when the notice has no total', async t => {
+    t.mock.timers.enable({ apis: ['setTimeout'] })
+    const chat = activeChat()
+    applyReaction(chat, 1, { ...notice, likes: [{ emoji_id: 66 }] }, async () => ({
+        ...notice, emoji_likes_list: [{ emoji_id: 66, likes_cnt: 4 }],
+    }))
+    t.mock.timers.tick(400)
+    await Promise.resolve()
+    assert.deepEqual(chat.messageList[0].emoji_like, [{ id: 66, count: 4, mine: true }])
+})

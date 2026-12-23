@@ -109,7 +109,7 @@
                             @scroll-to-msg="jumpToQuotedMessage"
                             @image-loaded="imgLoadedScroll"
                             @left-move="replyMsg"
-                            :can-respond="multipleSelectList.length === 0 && !!authStore.jsonMap.send_respond?.name"
+                            :can-respond="multipleSelectList.length === 0 && !!authStore.jsonMap?.send_respond?.name"
                             @respond="sendRespond($event, msgIndex)"
                             @send-poke="sendPoke" />
                         <!-- 其他通知消息 -->
@@ -2131,7 +2131,7 @@ async function sendRespond(num: number, target?: any) {
     const message_id = message?.message_id
     const group_id = chat.show.id
     const self = authStore.loginInfo.uin
-    const action = authStore.jsonMap.send_respond?.name
+    const action = authStore.jsonMap?.send_respond?.name
     if (!target) closeMsgMenu()
     if (message_id == null || !action || chat.show.type !== 'group' || settingsStore.sysConfig.close_respond) return
     if (target && (!chatStore.messageList.includes(target) ||
