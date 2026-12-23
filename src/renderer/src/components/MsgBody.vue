@@ -399,20 +399,15 @@
             :class="'sending right' + (isMe ? ' me' : '')">
             <font-awesome-icon :icon="['fas', 'spinner']" />
         </div>
-        <div v-if="data.emoji_like"
-            :class="'emoji-like' + (isMe ? ' me' : '')">
-            <div class="emoji-like-body">
-                <TransitionGroup name="emoji-like">
-                    <template v-for="info, id in data.emojis" :key="'respond-' + data.message_id + '-' + id">
-                        <div :class="{
-                            'me-send': info.includes(authStore.loginInfo.uin),
-                        }">
-                            <EmojiFace :emoji="Emoji.get(Number(id))!" />
-                            <span>{{ info.length }}</span>
-                        </div>
-                    </template>
-                </TransitionGroup>
-            </div>
+        <div v-if="reactions.length"
+            :class="['emoji-like', { me: isMe }]">
+            <TransitionGroup name="emoji-like" tag="div" class="emoji-like-body">
+                <div v-for="reaction in reactions" :key="reaction.id"
+                    :class="{ 'me-send': reaction.mine }">
+                    <EmojiFace :emoji="Emoji.get(reaction.id)" />
+                    <span>{{ reaction.count }}</span>
+                </div>
+            </TransitionGroup>
         </div>
         <code style="display: none">{{ data.raw_message }}</code>
     </div>
@@ -528,6 +523,12 @@ const {
     imageListHeader?: Img | undefined
     idPrefix?: string
 }>()
+
+const reactions = computed(() => {
+    const group = data.group_id ?? data.infoList?.group_id
+    if (!group || type === 'merge' || type === 'body' || settingsStore.sysConfig.close_respond) return []
+    return chatStore.getReactions(authStore.loginInfo.uin, group, data.message_id)
+})
 
 provide('message-content', data)
 
@@ -1637,11 +1638,14 @@ onMounted(() => {
         display: flex;
         flex-direction: row;
         flex-wrap: wrap;
-        max-width: 30%;
+        max-width: calc(100% - 50px);
         margin-left: 50px;
         margin-top: 10px;
     }
-    .emoji-like-body div {
+    .emoji-like-body > div {
+        display: inline-flex;
+        align-items: center;
+        white-space: nowrap;
         background: var(--color-card-1);
         border-radius: 7px;
         margin-right: 5px;
@@ -1657,7 +1661,7 @@ onMounted(() => {
         margin-left: 10px;
         font-size: 0.8rem;
     }
-    .emoji-like-body .emoji {
+    .emoji-like-body .emoji-face {
         width: 20px;
         height: 20px;
         font-size: 1rem;
@@ -1679,7 +1683,8 @@ onMounted(() => {
         }
         .emoji-like.me > div.emoji-like-body {
             flex-direction: row-reverse;
-            margin-right: -5px;
+            margin-right: 45px;
+            margin-left: 0;
         }
     }
 

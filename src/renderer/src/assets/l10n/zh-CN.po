@@ -1996,3 +1996,6 @@ msgstr ""
 
 msgid "开启后不再自动解析和显示消息中的链接预览卡片"
 msgstr ""
+
+msgid "表情回应失败"
+msgstr ""

@@ -1,6 +1,7 @@
 import { ChatInfoElem, MergeStackData } from '@renderer/function/elements/information'
 import { defineStore } from 'pinia'
 import { nextTick, ref, shallowReactive } from 'vue'
+import { createReactionCache, type Reaction } from '@renderer/function/utils/reactions'
 import { createPokeCache, type PagePoke } from '@renderer/function/utils/pokeUtil'
 
 export const useChatStore = defineStore('chat', () => {
@@ -21,6 +22,7 @@ export const useChatStore = defineStore('chat', () => {
     })
 
     // Keep notices out of persisted history, search results and pagination.
+    const reactions = createReactionCache(shallowReactive(new Map<string, Reaction[]>()))
     const pokes = createPokeCache(shallowReactive(new Map<string, PagePoke[]>()))
     const pageStart = ref(0)
     function startPokePage() {
@@ -47,6 +49,8 @@ export const useChatStore = defineStore('chat', () => {
 
     return {
         chatInfo,
+        getReactions: reactions.get,
+        rememberReaction: reactions.remember,
         startPokePage,
         getPokePageStart: () => pageStart.value,
         rememberPoke,

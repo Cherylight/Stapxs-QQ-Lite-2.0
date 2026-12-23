@@ -2161,22 +2161,24 @@ function forwardMsg(data: UserFriendElem & UserGroupElem) {
     })
 }
 
-function sendRespond(num: number) {
-    const msgData = selectedMsg.value
-    if (msgData !== null) {
-        const msgId = msgData.message_id
-        Connector.send(
-            authStore.jsonMap.send_respond.name,
-            {
-                group_id: chat.show.id,
-                message_id: msgId,
-                emoji_id: String(num),
-                code: String(num),
-            },
-            'SendRespondBack_' + msgId + '_' + num,
-        )
-    }
+async function sendRespond(num: number) {
+    const message_id = selectedMsg.value?.message_id
+    const group_id = chat.show.id
+    const self = authStore.loginInfo.uin
+    const action = authStore.jsonMap.send_respond?.name
     closeMsgMenu()
+    if (message_id == null || !action) return
+    try {
+        const result = await Connector.callRawApi(action, {
+            group_id, message_id, emoji_id: String(num), code: String(num),
+        }, 10000)
+        if (result?.status !== 'ok' || Number(result.retcode ?? 0) !== 0 || result.data?.result === false) {
+            throw new Error('Reaction failed')
+        }
+        chatStore.rememberReaction(self, { group_id, message_id, user_id: self, likes: [{ emoji_id: num }] })
+    } catch {
+        new PopInfo().add(PopType.ERR, $t('表情回应失败'))
+    }
 }
 
 function copyMsg() {

@@ -1,0 +1,68 @@
+import assert from 'node:assert/strict'
+import test from 'node:test'
+import { nextTick, shallowReactive, watchEffect } from 'vue'
+import { createReactionCache } from '../src/renderer/src/function/utils/reactions.ts'
+
+const event = { group_id: 12, message_id: -345, user_id: 42, self_id: 7, is_add: true }
+const likes = (emoji_id, count) => [{ emoji_id, count }]
+const read = cache => cache.get('7', '12', '-345')
+
+test('reaction updates are reactive and scoped to the account, group, message and page', async () => {
+    const cache = createReactionCache(shallowReactive(new Map()))
+    const states = []
+    const stop = watchEffect(() => states.push(read(cache).map(item => item.count)))
+    cache.remember(7, { ...event, likes: likes('0', 2) })
+    await nextTick()
+    cache.remember(7, { ...event, likes: likes(128077, '3') })
+    await nextTick()
+    cache.remember(7, { ...event, likes: likes(0, 1), is_add: false })
+    await nextTick()
+    cache.remember(7, { ...event, likes: likes(0, 0), is_add: false })
+    await nextTick()
+    stop()
+    assert.deepEqual(states, [[], [2], [2, 3], [1, 3], [3]])
+    assert.deepEqual(cache.get(7, 13, -345), [])
+    assert.deepEqual(cache.get(8, 12, -345), [])
+    assert.deepEqual(cache.get(7, 12, 345), [])
+    assert.deepEqual(read(createReactionCache()), [])
+    assert.deepEqual(read(cache), [{ id: 128077, count: 3, mine: false }])
+})
+
+test('success callback and self notice in either order count once and cancellation clears mine', () => {
+    const ack = { ...event, user_id: '7', likes: likes(5) }
+    const notify = { ...ack, likes: likes('5', 2) }
+    for (const steps of [[ack, notify], [notify, ack]]) {
+        const cache = createReactionCache()
+        cache.remember(7, { ...event, likes: likes(5, 1) })
+        for (const step of steps) cache.remember(7, step)
+        assert.deepEqual(read(cache), [{ id: 5, count: 2, mine: true }])
+        cache.remember(7, { ...notify, is_add: false, likes: likes(5, 1) })
+        assert.deepEqual(read(cache), [{ id: 5, count: 1, mine: false }])
+    }
+})
+
+test('bad ids and foreign accounts are ignored, oldest messages expire', () => {
+    const cache = createReactionCache(new Map(), 2)
+    cache.remember(7, { ...event, likes: likes(1114112, 2) })
+    cache.remember(7, { ...event, self_id: 8, likes: likes(5, 2) })
+    assert.deepEqual(read(cache), [])
+    for (const message_id of [-345, 1, 2]) cache.remember(7, { ...event, message_id, likes: likes(5, 2) })
+    assert.deepEqual(read(cache), [])
+})
+
+test('get_msg totals merge with the self marker and a stale reply cannot overwrite a cancellation', async t => {
+    t.mock.timers.enable({ apis: ['setTimeout'] })
+    const cache = createReactionCache()
+    const state = { ...event, emoji_likes_list: [{ emoji_id: '5', likes_cnt: '3' }, { emoji_id: '128077', likes_cnt: 2 }] }
+    const notify = { ...event, user_id: 7, likes: likes(5, 1) }
+    cache.remember(7, notify, async () => state)
+    cache.remember(7, { ...notify, likes: likes(5) })
+    t.mock.timers.tick(400)
+    await Promise.resolve()
+    assert.deepEqual(read(cache), [{ id: 5, count: 3, mine: true }, { id: 128077, count: 2, mine: false }])
+    cache.remember(7, notify, async () => state)
+    t.mock.timers.tick(400)
+    cache.remember(7, { ...notify, is_add: false, likes: likes(5, 0) })
+    await Promise.resolve()
+    assert.deepEqual(read(cache), [{ id: 128077, count: 2, mine: false }])
+})
