@@ -50,7 +50,7 @@ export function createReactionCache(entries = new Map<string, Reaction[]>(), lim
         const mine = String(self) === String(event.user_id)
         const add = event.is_add !== false
         const byId = new Map(entries.get(k)?.map(item => [item.id, item]))
-        const changed = new Set<number>()
+        const changed = new Map<number, boolean>()
         for (const like of event.likes) {
             const id = emojiId(like?.emoji_id)
             if (id == null) continue
@@ -63,7 +63,7 @@ export function createReactionCache(entries = new Map<string, Reaction[]>(), lim
             const count = validTotal ? total : (prev?.count ?? 0) + delta
             if (count > 0) byId.set(id, { id, count, mine: mine ? add : !!prev?.mine })
             else byId.delete(id)
-            changed.add(id)
+            changed.set(id, validTotal)
         }
         if (!changed.size) return
         clearTimeout(pending.get(k))
@@ -78,9 +78,10 @@ export function createReactionCache(entries = new Map<string, Reaction[]>(), lim
                 if (entries.get(k) !== rows || String(msg?.group_id) !== String(event.group_id) ||
                     String(msg.message_id) !== String(event.message_id) || !Array.isArray(msg.emoji_likes_list)) return
                 const snapshot = parseReactionCounts(msg.emoji_likes_list, byId)
-                // The QQ client may still be returning a pre-event snapshot.
-                for (const id of changed) {
+                // An explicit notice total must match. Without it, get_msg can correct the estimate.
+                for (const [id, hasTotal] of changed) {
                     if (snapshot.has(id) !== byId.has(id)) return
+                    if (hasTotal && snapshot.get(id)?.count !== byId.get(id)?.count) return
                 }
                 entries.set(k, [...snapshot.values()])
             } catch {

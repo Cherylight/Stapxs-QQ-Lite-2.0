@@ -54,7 +54,7 @@ test('get_msg totals merge with the self marker and a stale reply cannot overwri
     t.mock.timers.enable({ apis: ['setTimeout'] })
     const cache = createReactionCache()
     const state = { ...event, emoji_likes_list: [{ emoji_id: '5', likes_cnt: '3' }, { emoji_id: '128077', likes_cnt: 2 }] }
-    const notify = { ...event, user_id: 7, likes: likes(5, 1) }
+    const notify = { ...event, user_id: 7, likes: likes(5) }
     cache.remember(7, notify, async () => state)
     cache.remember(7, { ...notify, likes: likes(5) })
     t.mock.timers.tick(400)
@@ -83,3 +83,17 @@ test('history restores counts once and a click plus self notice adds only one', 
     cache.restore(7, 13, 11, rows)
     assert.equal(cache.has(7, 12, -345), false)
 })
+
+for (const [before, after] of [[1, 2], [2, 1]]) {
+    test(`cached count survives a stale snapshot after ${before} -> ${after}`, async t => {
+        t.mock.timers.enable({ apis: ['setTimeout'] })
+        const cache = createReactionCache()
+        cache.remember(7, { ...event, likes: likes(5, before) })
+        cache.remember(7, {
+            ...event, is_add: after > before, likes: likes(5, after),
+        }, async () => ({ ...event, emoji_likes_list: [{ emoji_id: 5, likes_cnt: before }] }))
+        t.mock.timers.tick(400)
+        await Promise.resolve()
+        assert.deepEqual(read(cache), [{ id: 5, count: after, mine: false }])
+    })
+}
