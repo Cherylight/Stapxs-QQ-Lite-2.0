@@ -114,6 +114,8 @@
                             @scroll-to-msg="jumpToQuotedMessage"
                             @image-loaded="imgLoadedScroll"
                             @left-move="replyMsg"
+                            :can-respond="multipleSelectList.length === 0 && !!authStore.jsonMap.send_respond?.name"
+                            @respond="sendRespond($event, msgIndex)"
                             @send-poke="sendPoke" />
                         <!-- 其他通知消息 -->
                         <NoticeBody v-else-if="msgIndex.post_type === 'notice'"
@@ -2161,16 +2163,24 @@ function forwardMsg(data: UserFriendElem & UserGroupElem) {
     })
 }
 
-async function sendRespond(num: number) {
-    const message_id = selectedMsg.value?.message_id
+const pendingReactions = new Set<string>()
+
+async function sendRespond(num: number, target?: any) {
+    const message = target ?? selectedMsg.value
+    const message_id = message?.message_id
     const group_id = chat.show.id
     const self = authStore.loginInfo.uin
     const action = authStore.jsonMap.send_respond?.name
-    closeMsgMenu()
-    if (message_id == null || !action) return
+    if (!target) closeMsgMenu()
+    if (message_id == null || !action || chat.show.type !== 'group' || settingsStore.sysConfig.close_respond) return
+    if (target && (!chatStore.messageList.includes(target) ||
+        String(target.group_id ?? target.infoList?.group_id) !== String(group_id))) return
+    const key = [self, group_id, message_id, num].join(':')
+    if (pendingReactions.has(key)) return
+    pendingReactions.add(key)
     try {
         const result = await Connector.callRawApi(action, {
-            group_id, message_id, emoji_id: String(num), code: String(num),
+            group_id, message_id, emoji_id: String(num), code: String(num), set: true,
         }, 10000)
         if (result?.status !== 'ok' || Number(result.retcode ?? 0) !== 0 || result.data?.result === false) {
             throw new Error('Reaction failed')
@@ -2178,6 +2188,8 @@ async function sendRespond(num: number) {
         chatStore.rememberReaction(self, { group_id, message_id, user_id: self, likes: [{ emoji_id: num }] })
     } catch {
         new PopInfo().add(PopType.ERR, $t('表情回应失败'))
+    } finally {
+        pendingReactions.delete(key)
     }
 }
 

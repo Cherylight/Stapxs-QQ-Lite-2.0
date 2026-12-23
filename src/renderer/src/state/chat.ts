@@ -50,6 +50,8 @@ export const useChatStore = defineStore('chat', () => {
     return {
         chatInfo,
         getReactions: reactions.get,
+        hasReactions: reactions.has,
+        restoreReactions: reactions.restore,
         rememberReaction: reactions.remember,
         startPokePage,
         getPokePageStart: () => pageStart.value,

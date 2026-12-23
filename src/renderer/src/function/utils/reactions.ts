@@ -27,6 +27,22 @@ export function createReactionCache(entries = new Map<string, Reaction[]>(), lim
     function get(self: Id, group: Id, message: Id) {
         return entries.get(key(self, group, message)) ?? []
     }
+    function store(k: string, rows: Reaction[]) {
+        entries.delete(k)
+        entries.set(k, rows)
+        if (entries.size > limit) {
+            const oldest = entries.keys().next().value!
+            entries.delete(oldest)
+            clearTimeout(pending.get(oldest))
+            pending.delete(oldest)
+        }
+    }
+    function has(self: Id, group: Id, message: Id) {
+        return entries.has(key(self, group, message))
+    }
+    function restore(self: Id, group: Id, message: Id, rows: Reaction[]) {
+        if (rows.length && !has(self, group, message)) store(key(self, group, message), rows)
+    }
     function remember(self: Id, event: Notice, fetchMessage?: () => Promise<any>) {
         if (!self || !event.group_id || event.message_id == null || !Array.isArray(event.likes)) return
         if (event.self_id != null && String(self) !== String(event.self_id)) return
@@ -53,14 +69,7 @@ export function createReactionCache(entries = new Map<string, Reaction[]>(), lim
         clearTimeout(pending.get(k))
         pending.delete(k)
         const rows = [...byId.values()]
-        entries.delete(k)
-        entries.set(k, rows)
-        if (entries.size > limit) {
-            const oldest = entries.keys().next().value!
-            entries.delete(oldest)
-            clearTimeout(pending.get(oldest))
-            pending.delete(oldest)
-        }
+        store(k, rows)
         if (!fetchMessage) return
         pending.set(k, setTimeout(async () => {
             pending.delete(k)
@@ -68,13 +77,7 @@ export function createReactionCache(entries = new Map<string, Reaction[]>(), lim
                 const msg = await fetchMessage()
                 if (entries.get(k) !== rows || String(msg?.group_id) !== String(event.group_id) ||
                     String(msg.message_id) !== String(event.message_id) || !Array.isArray(msg.emoji_likes_list)) return
-                const snapshot = new Map<number, Reaction>()
-                for (const like of msg.emoji_likes_list) {
-                    const id = emojiId(like?.emoji_id)
-                    const count = Number(like.likes_cnt)
-                    if (id == null || !Number.isSafeInteger(count) || count <= 0) continue
-                    snapshot.set(id, { id, count, mine: !!byId.get(id)?.mine })
-                }
+                const snapshot = parseReactionCounts(msg.emoji_likes_list, byId)
                 // The QQ client may still be returning a pre-event snapshot.
                 for (const id of changed) {
                     if (snapshot.has(id) !== byId.has(id)) return
@@ -85,5 +88,16 @@ export function createReactionCache(entries = new Map<string, Reaction[]>(), lim
             }
         }, 400))
     }
-    return { get, remember }
+    return { get, remember, has, restore }
+}
+
+export function parseReactionCounts(likes: Like[], previous = new Map<number, Reaction>()) {
+    const rows = new Map<number, Reaction>()
+    for (const like of likes) {
+        const id = emojiId(like?.emoji_id)
+        const count = Number(like?.likes_cnt ?? like?.count)
+        if (id == null || !Number.isSafeInteger(count) || count <= 0) continue
+        rows.set(id, { id, count, mine: !!previous.get(id)?.mine })
+    }
+    return rows
 }

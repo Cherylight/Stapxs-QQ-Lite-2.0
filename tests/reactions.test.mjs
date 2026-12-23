@@ -66,3 +66,20 @@ test('get_msg totals merge with the self marker and a stale reply cannot overwri
     await Promise.resolve()
     assert.deepEqual(read(cache), [{ id: 128077, count: 2, mine: false }])
 })
+
+test('history restores counts once and a click plus self notice adds only one', () => {
+    const cache = createReactionCache(new Map(), 2)
+    const rows = [{ id: 66, count: 4, mine: false }]
+    cache.restore(7, 12, -345, rows)
+    assert.equal(cache.has('7', '12', '-345'), true)
+    cache.remember(7, { ...event, user_id: 7, likes: [{ emoji_id: 66 }] })
+    assert.deepEqual(read(cache), [{ id: 66, count: 5, mine: true }])
+    cache.remember(7, { ...event, user_id: '7', likes: likes('66', 5) })
+    cache.restore(7, 12, -345, rows)
+    assert.deepEqual(read(cache), [{ id: 66, count: 5, mine: true }])
+    cache.restore(7, 12, 10, [])
+    cache.restore(7, 13, 10, rows)
+    assert.equal(cache.has(7, 12, -345), true)
+    cache.restore(7, 13, 11, rows)
+    assert.equal(cache.has(7, 12, -345), false)
+})
