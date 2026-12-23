@@ -1277,6 +1277,11 @@ onMounted(() => {
         margin-left: 10px;
         font-size: 0.8rem;
     }
+    .emoji-like-body span.emoji-face {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+    }
     .emoji-like-body .emoji-face {
         width: 20px;
         height: 20px;
@@ -1289,7 +1294,7 @@ onMounted(() => {
     .emoji-like-body div.me-send:hover {
         background: var(--color-font);
     }
-    .emoji-like-body > div.me-send span {
+    .emoji-like-body > .me-send :is(span, svg) {
         color: var(--color-font-r);
     }
 

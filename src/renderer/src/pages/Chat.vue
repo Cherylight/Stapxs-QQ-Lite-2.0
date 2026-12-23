@@ -2126,7 +2126,7 @@ async function sendRespond(num: number) {
     const message_id = selectedMsg.value?.message_id
     const group_id = chat.show.id
     const self = authStore.loginInfo.uin
-    const action = authStore.jsonMap.send_respond?.name
+    const action = authStore.jsonMap?.send_respond?.name
     closeMsgMenu()
     if (message_id == null || !action) return
     try {
