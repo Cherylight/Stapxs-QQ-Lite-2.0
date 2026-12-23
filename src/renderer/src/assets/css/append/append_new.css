@@ -651,28 +651,15 @@ body {
     width: 44px;
 }
 
-.respond {
-    width: calc(100% + 40px);
-    margin-top: -50px !important;
-    margin-bottom: 10px !important;
-    margin-left: -5px;
-    min-height: 30px !important;
-    height: 30px !important;
-}
-.respond.open {
-    margin-bottom: 10px !important;
-    margin-top: -125px !important;
-    padding: 5px !important;
-}
-.respond > svg {
-    min-width: 15px;
-    height: 15px;
-}
-.respond > img {
-    margin-right: 3px;
-    padding: 3px;
-    height: 20px;
-    width: 20px;
+@media (pointer: fine) {
+    .msg-menu-body > .respond {
+        --reaction-size: 32px;
+    }
+    .respond > button > .emoji-face {
+        width: 20px;
+        height: 20px;
+        line-height: 20px;
+    }
 }
 
 .emoji-like-body {

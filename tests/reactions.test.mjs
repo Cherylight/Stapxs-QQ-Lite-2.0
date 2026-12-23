@@ -97,3 +97,17 @@ for (const [before, after] of [[1, 2], [2, 1]]) {
         assert.deepEqual(read(cache), [{ id: 5, count: after, mine: false }])
     })
 }
+
+test('a cancellation and its self notice subtract once in either order', () => {
+    for (const ackFirst of [true, false]) {
+        for (const total of [1, 3]) {
+            const cache = createReactionCache()
+            const notice = { ...event, user_id: 7 }
+            cache.remember(7, { ...notice, likes: [{ emoji_id: 66, count: total }] })
+            const ack = { ...notice, is_add: false, likes: [{ emoji_id: 66 }] }
+            const update = { ...ack, likes: [{ emoji_id: 66, count: total - 1 }] }
+            for (const event of ackFirst ? [ack, update] : [update, ack]) cache.remember(7, event)
+            assert.deepEqual(read(cache), total === 1 ? [] : [{ id: 66, count: total - 1, mine: false }])
+        }
+    }
+})
