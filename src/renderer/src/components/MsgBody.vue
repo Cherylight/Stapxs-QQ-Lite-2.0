@@ -374,11 +374,14 @@
         <div v-if="data.emoji_like?.length && type !== 'merge' && type !== 'body' && !settingsStore.sysConfig.close_respond"
             :class="['emoji-like', { me: isMe }]">
             <TransitionGroup name="emoji-like" tag="div" class="emoji-like-body">
-                <div v-for="reaction in data.emoji_like" :key="reaction.id"
-                    :class="{ 'me-send': reaction.mine }">
+                <button v-for="reaction in data.emoji_like" :key="reaction.id"
+                    type="button"
+                    :disabled="!canRespond || reaction.mine"
+                    :class="{ 'me-send': reaction.mine }"
+                    @click.stop="emit('respond', reaction.id)">
                     <EmojiFace :emoji="Emoji.get(reaction.id)" />
                     <span>{{ reaction.count }}</span>
-                </div>
+                </button>
             </TransitionGroup>
         </div>
         <code style="display: none">{{ data.raw_message }}</code>
@@ -425,6 +428,8 @@ const authStore = useAuthStore()
 const contactStore = useContactStore()
 const chatStore = useChatStore()
 const settingsStore = useSettingsStore()
+import { historyMessage, observeHistoryReactions } from '@renderer/function/utils/reactionHistory'
+import { parseReactionCounts } from '@renderer/function/utils/reactions'
 import Emoji from '@renderer/function/model/emoji'
 import EmojiFace from './EmojiFace.vue'
 import LazyLottie from './LazyLottie.vue'
@@ -462,6 +467,7 @@ const $t = i18n.global.t
 const {
     data,
     selected,
+    canRespond,
     type,
     globalMe,
     imageListHeader,
@@ -469,6 +475,7 @@ const {
 } = defineProps<{
     data: any
     selected?: boolean
+    canRespond?: boolean
     type?: 'merge' | 'body'
     globalMe?: string
     imageListHeader?: Img | undefined
@@ -483,12 +490,34 @@ const emit = defineEmits<{
     scrollToMsg: [...args: any[]]
     imageLoaded: [...args: any[]]
     sendPoke: [...args: any[]]
+    respond: [id: number]
     leftMove: [msg: Msg]
     rightMove: [msg: Msg]
     showMenu: [event: MenuEventData, msg: Msg]
 }>()
 
 const msgMain = useTemplateRef<HTMLDivElement>('msgMain')
+
+watch(() => [msgMain.value, data, settingsStore.sysConfig.close_respond, authStore.jsonMap?.name] as const,
+    ([element, message, disabled, backend], _, onCleanup) => {
+        if (!element || type || disabled || backend !== 'NapCat.Onebot' ||
+            !(message[historyMessage] || message._from_local_db) || message.message_id == null) return
+        const self = authStore.loginInfo.uin
+        const group = message.group_id ?? message.infoList?.group_id
+        const current = () => !!self && self === authStore.loginInfo.uin &&
+            chatStore.chatInfo.show.type === 'group' && String(group) === String(chatStore.chatInfo.show.id) &&
+            !message.revoked && !message.revoke && message.emoji_like == null && chatStore.messageList.includes(message)
+        const stop = observeHistoryReactions(element, message, current,
+            async () => {
+                const response = await Connector.callRawApi('get_msg', { message_id: message.message_id }, 5000)
+                if (response?.status === 'ok') return response.data
+            },
+            likes => [...parseReactionCounts(likes).values()],
+            rows => { message.emoji_like = rows },
+        )
+        if (stop) onCleanup(stop)
+    }, { flush: 'post' })
+
 
 const moveOptions: VMoveOptions<HTMLDivElement> = {
     moveHook: (_, move: number) => {
@@ -1258,7 +1287,10 @@ onMounted(() => {
         margin-left: 50px;
         margin-top: 10px;
     }
-    .emoji-like-body > div {
+    .emoji-like-body > button {
+        border: none;
+        font: inherit;
+        color: inherit;
         display: inline-flex;
         align-items: center;
         white-space: nowrap;
@@ -1283,13 +1315,16 @@ onMounted(() => {
         font-size: 1rem;
         margin: 0;
     }
-    .emoji-like-body div.me-send{
+    .emoji-like-body button:enabled {
+        cursor: pointer;
+    }
+    .emoji-like-body button.me-send {
         background-color: var(--color-main);
     }
-    .emoji-like-body div.me-send:hover {
+    .emoji-like-body button:enabled:hover {
         background: var(--color-font);
     }
-    .emoji-like-body > div.me-send span {
+    .emoji-like-body > button.me-send span {
         color: var(--color-font-r);
     }
 

@@ -59,13 +59,7 @@ export function applyReaction(chat: ActiveChat, self: Id, event: Notice, fetchMe
             const msg = await fetchMessage()
             if (!isCurrent() || String(msg?.group_id) !== String(event.group_id) ||
                 String(msg.message_id) !== String(event.message_id) || !Array.isArray(msg.emoji_likes_list)) return
-            const snapshot = new Map<number, Reaction>()
-            for (const like of msg.emoji_likes_list) {
-                const id = emojiId(like?.emoji_id)
-                const count = Number(like.likes_cnt)
-                if (id == null || !Number.isSafeInteger(count) || count <= 0) continue
-                snapshot.set(id, { id, count, mine: !!byId.get(id)?.mine })
-            }
+            const snapshot = parseReactionCounts(msg.emoji_likes_list, byId)
             // The QQ client may still be returning a pre-event snapshot.
             for (const id of changed) {
                 if (snapshot.has(id) !== byId.has(id)) return
@@ -75,4 +69,15 @@ export function applyReaction(chat: ActiveChat, self: Id, event: Notice, fetchMe
             // Keep the realtime notice when get_msg is unavailable.
         }
     }, 400)
+}
+
+export function parseReactionCounts(likes: Like[], previous = new Map<number, Reaction>()) {
+    const rows = new Map<number, Reaction>()
+    for (const like of likes) {
+        const id = emojiId(like?.emoji_id)
+        const count = Number(like?.likes_cnt ?? like?.count)
+        if (id == null || !Number.isSafeInteger(count) || count <= 0) continue
+        rows.set(id, { id, count, mine: !!previous.get(id)?.mine })
+    }
+    return rows
 }

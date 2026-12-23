@@ -43,6 +43,7 @@ import {
 import { reactive, markRaw } from 'vue'
 import { PopInfo, PopType, Logger, LogType } from './base'
 import { applyReaction } from './utils/reactions'
+import { historyMessage } from './utils/reactionHistory'
 import { Connector, login, saveConnectionToHistory } from './connect'
 import {
     GroupFileElem,
@@ -970,6 +971,7 @@ const msgFunctions = {
                     chatStore.chatInfo.show,
                 )) return
                 if (!list || list.length === 0) return
+                for (const item of list) item[historyMessage] = true
                 const inserted = insertHistorySegmentAtAnchor(
                     chatStore.messageList,
                     anchorMsgId,
@@ -1758,6 +1760,7 @@ async function saveMsg(
     saveMessagesWithSideEffects(selfId, list)
         .then(() => revokeEmptyHistoryRecords(selfId, list))
         .catch(error => logger.error(error as Error, '保存历史消息到本地失败'))
+    for (const item of list) item[historyMessage] = true
     if (!applySavedMessages(list, append, keepExisting, replaceExisting)) return
     chatStore.messageList.forEach(item => sendMsgAppendInfo(item))
     updateSavedHistoryPreview()
