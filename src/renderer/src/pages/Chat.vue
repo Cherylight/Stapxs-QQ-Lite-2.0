@@ -450,12 +450,17 @@
                     <div v-if="chatStore.chatInfo.show.type == 'group'"
                         v-show="tags.menuDisplay.showRespond"
                         :class="'ss-card respond' + (tags.menuDisplay.respond ? ' open' : '')">
-                        <template v-for="(num, index) in Emoji.responseId" :key="'respond-' + num">
-                            <EmojiFace :emoji="Emoji.get(num)!"
-                                @click="sendRespond(num)" />
-                            <font-awesome-icon v-if="index == 4" :icon="['fas', 'angle-up']"
-                                @click="tags.menuDisplay.respond = true" />
-                        </template>
+                        <button v-for="num in (tags.menuDisplay.respond ? Emoji.responseId : Emoji.responseId.slice(0, 5))"
+                            :key="'respond-' + num" type="button"
+                            :aria-pressed="hasOwnReaction(selectedMsg, num)"
+                            :aria-label="Emoji.get(num)?.description ?? $t('表情')"
+                            @click="sendRespond(num)">
+                            <EmojiFace :emoji="Emoji.get(num)" />
+                        </button>
+                        <button v-if="!tags.menuDisplay.respond" type="button"
+                            :aria-label="$t('点击展开')" @click="expandResponses">
+                            <font-awesome-icon :icon="['fas', 'angle-up']" />
+                        </button>
                     </div>
                     <div v-show="tags.menuDisplay.add" @click="forwardSelf()">
                         <div><font-awesome-icon :icon="['fas', 'plus']" /></div>
@@ -1811,30 +1816,29 @@ function showMsgMeun(event: MenuEventData, data: any) {
                     tags.value.menuDisplay.copyImg = true
             }
         }
-        const pointX = event.x
-        const pointY = event.y
-        menu.style.marginLeft = pointX + 'px'
-        menu.style.marginTop = pointY + 'px'
-        let menuWidth = menu.clientWidth
-        if (tags.value.menuDisplay.showRespond) {
-            const item = menu.children[0] as HTMLDivElement
-            menuWidth = item.clientWidth
-        }
-        const maxWidth = window.innerWidth
-        if (pointX + menuWidth > maxWidth + 27) {
-            menu.style.marginLeft = maxWidth + 7 - menuWidth + 'px'
-        }
         tags.value.showMsgMenu = true
-        setTimeout(() => {
-            const menuHeight = menu.clientHeight
-            const bodyHeight = document.body.clientHeight
-            if (pointY + menuHeight > bodyHeight - 20) {
-                menu.classList.add('topOut')
-                menu.style.marginTop =
-                    bodyHeight - menuHeight - 10 + 'px'
-            }
-        }, 100)
+        nextTick(() => fitMessageMenu(menu, event.x, event.y))
     }
+}
+
+function expandResponses() {
+    tags.value.menuDisplay.respond = true
+    nextTick(() => {
+        const menu = document.getElementById('msgMenu')
+        if (menu) fitMessageMenu(menu, menu.offsetLeft, menu.offsetTop)
+    })
+}
+
+function fitMessageMenu(menu: HTMLElement, x: number, y: number) {
+    const overlay = menu.parentElement
+    if (!overlay) return
+    const tray = menu.querySelector<HTMLElement>('.respond')
+    const width = Math.max(menu.offsetWidth, tray?.offsetWidth ?? 0)
+    // Desktop title bars can shift the overlay above the viewport.
+    const inset = Math.max(0, -overlay.getBoundingClientRect().top)
+    const top = inset + (tray?.offsetHeight ? tray.offsetHeight + 16 : 8)
+    menu.style.marginLeft = Math.max(8, Math.min(x, overlay.clientWidth - width - 8)) + 'px'
+    menu.style.marginTop = Math.max(top, Math.min(y, overlay.clientHeight - menu.offsetHeight - 8)) + 'px'
 }
 
 function initMenuDisplay() {
@@ -2126,6 +2130,12 @@ function forwardMsg(data: UserFriendElem & UserGroupElem) {
 
 const pendingReactions = new Set<string>()
 
+function hasOwnReaction(message: any, num: number): boolean {
+    if (!message) return false
+    const rows = message.emoji_like
+    return rows?.some((row: { id: number, mine: boolean }) => row.id === num && row.mine) ?? false
+}
+
 async function sendRespond(num: number, target?: any) {
     const message = target ?? selectedMsg.value
     const message_id = message?.message_id
@@ -2138,16 +2148,20 @@ async function sendRespond(num: number, target?: any) {
         String(target.group_id ?? target.infoList?.group_id) !== String(group_id))) return
     const key = [self, group_id, message_id, num].join(':')
     if (pendingReactions.has(key)) return
+    const add = !hasOwnReaction(message, num)
     pendingReactions.add(key)
     try {
         const result = await Connector.callRawApi(action, {
-            group_id, message_id, emoji_id: String(num), code: String(num), set: true,
+            group_id, message_id,
+            ...(action === 'set_group_reaction'
+                ? { code: String(num), is_add: add }
+                : { emoji_id: String(num), set: add }),
         }, 10000)
         if (result?.status !== 'ok' || Number(result.retcode ?? 0) !== 0 || result.data?.result === false) {
             throw new Error('Reaction failed')
         }
         if (authStore.loginInfo.uin !== self) return
-        applyReaction(chatStore, self, { group_id, message_id, user_id: self, likes: [{ emoji_id: num }] })
+        applyReaction(chatStore, self, { group_id, message_id, user_id: self, is_add: add, likes: [{ emoji_id: num }] })
     } catch {
         new PopInfo().add(PopType.ERR, $t('表情回应失败'))
     } finally {

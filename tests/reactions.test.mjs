@@ -99,3 +99,16 @@ test('a snapshot can correct an estimate when the notice has no total', async t 
     await Promise.resolve()
     assert.deepEqual(chat.messageList[0].emoji_like, [{ id: 66, count: 4, mine: true }])
 })
+
+test('a cancellation and its self notice subtract once in either order', () => {
+    for (const ackFirst of [true, false]) {
+        for (const total of [1, 3]) {
+            const chat = activeChat()
+            applyReaction(chat, 1, { ...notice, likes: [{ emoji_id: 66, count: total }] })
+            const ack = { ...notice, is_add: false, likes: [{ emoji_id: 66 }] }
+            const update = { ...ack, likes: [{ emoji_id: 66, count: total - 1 }] }
+            for (const event of ackFirst ? [ack, update] : [update, ack]) applyReaction(chat, 1, event)
+            assert.deepEqual(chat.messageList[0].emoji_like, total === 1 ? [] : [{ id: 66, count: total - 1, mine: false }])
+        }
+    }
+})

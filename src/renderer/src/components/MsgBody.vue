@@ -376,7 +376,9 @@
             <TransitionGroup name="emoji-like" tag="div" class="emoji-like-body">
                 <button v-for="reaction in data.emoji_like" :key="reaction.id"
                     type="button"
-                    :disabled="!canRespond || reaction.mine"
+                    :disabled="!canRespond"
+                    :aria-pressed="reaction.mine"
+                    :title="reaction.mine ? $t('取消') : undefined"
                     :class="{ 'me-send': reaction.mine }"
                     @click.stop="emit('respond', reaction.id)">
                     <EmojiFace :emoji="Emoji.get(reaction.id)" />
