@@ -1946,7 +1946,10 @@ textarea:focus {
     .friend-list > div:first-child > div.small > div:last-child {
         display: none;
     }
-    .friend-list > div:first-child > div.small > div:not(:last-child) {
+    .friend-list > div:first-child > div.small > span + div {
+        margin-right: 0 !important;
+    }
+    .friend-list > div:first-child > div.small > div.reload {
         margin-right: 20px !important;
     }
     .friend-list > div:first-child > div.small > div.reload,
