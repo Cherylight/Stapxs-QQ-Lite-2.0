@@ -1,0 +1,51 @@
+name: Stapxs local Web
+on:
+  push:
+    branches: [local]
+permissions: {}
+jobs:
+  publish:
+    if: github.repository == 'Cherylight/Stapxs-QQ-Lite-2.0' && !github.event.deleted
+    permissions:
+      id-token: write
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Notify Mac and wait for verified HTTPS release
+        shell: python
+        run: |
+          import json, os, time, urllib.request as http, urllib.parse as url, urllib.error as err
+          class NoRedirect(http.HTTPRedirectHandler):
+              def redirect_request(self, *args): return None
+          client = http.build_opener(NoRedirect())
+          endpoint = "https://home.cherylight.cn:4433/_hooks/stapxs-local"
+          issuer = os.environ["ACTIONS_ID_TOKEN_REQUEST_URL"]
+          issuer += ("&" if "?" in issuer else "?") + url.urlencode({"audience": endpoint})
+          def request(uri, token, method):
+              req = http.Request(uri, headers={"Authorization":"Bearer "+token}, method=method)
+              return client.open(req, timeout=18)
+          deadline = time.monotonic()+1100
+          refresh = 0
+          while time.monotonic() < deadline:
+              try:
+                  if time.monotonic() >= refresh:
+                      with request(issuer,os.environ["ACTIONS_ID_TOKEN_REQUEST_TOKEN"],"GET") as res:
+                          token = json.load(res)["value"]
+                      print("::add-mask::"+token,flush=True)
+                      refresh = time.monotonic()+120
+                  with request(endpoint,token,"POST") as res:
+                      status = res.read(128).decode()
+                      sha = os.environ["GITHUB_SHA"]
+                      if res.status == 200 and status in ("published "+sha,"superseded "+sha):
+                          print(status)
+                          break
+                      if res.status != 202 or status != "queued "+sha: raise SystemExit("Unexpected response")
+                      print("Waiting for Mac",sha,flush=True)
+              except err.HTTPError as e:
+                  if 400 <= e.code < 500 and e.code != 429: raise SystemExit("Callback failed: HTTP "+str(e.code))
+                  print("Retrying HTTP",e.code,flush=True)
+              except OSError as e:
+                  print("Retrying",type(e).__name__,flush=True)
+              time.sleep(12)
+          else:
+              raise SystemExit("Timed out waiting for Mac")
