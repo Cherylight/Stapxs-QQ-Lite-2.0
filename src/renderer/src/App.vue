@@ -339,6 +339,7 @@ import { useAuthStore } from '@renderer/state/auth'
 import { Notify } from './function/notify'
 import { updateBaseOnMsgList } from './function/utils/msgUtil'
 import { isActiveTransferStatus } from './function/utils/fileTransferUtil'
+import { installIOSWebNavigation } from './function/utils/webNavigation'
 import { getDeviceType, getForegroundToneFromImageUrl } from './function/utils/systemUtil'
 import { uptime, i18n } from '@renderer/main'
 import { backend } from './runtime/backend'
@@ -370,6 +371,7 @@ const $t = i18n.global.t
 
 // 静态值
 const repoName = import.meta.env.VITE_APP_REPO_NAME
+let removeWebNavigation: (() => void) | undefined
 const appClient = backend
 const dev = import.meta.env.DEV
 const napcat = import.meta.env.VITE_NAPCAT
@@ -1073,8 +1075,16 @@ onMounted(() => {
         backend.call('OneBot', 'sys:frontLoaded', false)
         // =============================================================
         // 初始化完成
-        // 创建 popstate
-        if(backend.platform == 'web' && (getDeviceType() === 'Android' || getDeviceType() === 'iOS')) {
+        const device = getDeviceType()
+        if (backend.isWeb() && (device === 'iOS' ||
+            (device === 'MacOS' && navigator.maxTouchPoints > 1))) {
+            removeWebNavigation = installIOSWebNavigation(
+                window,
+                () => Boolean(loginInfo.status && !uiStore.openSideBar && tags.showChat &&
+                    (tags.page !== 'Friends' || !isNarrowLayout.value) && chatStore.chatInfo?.show.id),
+                () => { connectionStore.backTimes += 1 },
+            )
+        } else if (backend.isWeb() && device === 'Android') {
             window.addEventListener('popstate', () => {
                 if(!loginInfo.status || uiStore.openSideBar) {
                     // 离开提醒
@@ -1185,6 +1195,7 @@ onMounted(() => {
 })
 
 onUnmounted(() => {
+    removeWebNavigation?.()
     // 移除全局点击事件监听器
     document.removeEventListener('click', handleClickOutside)
     window.removeEventListener('resize', updateLayoutState)
