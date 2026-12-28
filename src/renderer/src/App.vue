@@ -1078,6 +1078,7 @@ onMounted(() => {
         const device = getDeviceType()
         if (backend.isWeb() && (device === 'iOS' ||
             (device === 'MacOS' && navigator.maxTouchPoints > 1))) {
+            document.documentElement.setAttribute('data-ios-web', '')
             removeWebNavigation = installIOSWebNavigation(
                 window,
                 () => Boolean(loginInfo.status && !uiStore.openSideBar && tags.showChat &&
@@ -1196,6 +1197,7 @@ onMounted(() => {
 
 onUnmounted(() => {
     removeWebNavigation?.()
+    document.documentElement.removeAttribute('data-ios-web')
     // 移除全局点击事件监听器
     document.removeEventListener('click', handleClickOutside)
     window.removeEventListener('resize', updateLayoutState)
