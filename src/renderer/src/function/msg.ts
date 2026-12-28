@@ -2712,6 +2712,8 @@ export function resetRimtime(resetAll = false) {
     groupPreviewHydrator.reset()
     if (resetAll) {
         antiRecallCache.clear()
+        useStickerStore().clearRoaming()
+        useStickerStore().setFolder()
         // Reset auth store
         const authStore = useAuthStore()
         authStore.loginInfo = reactive({})
