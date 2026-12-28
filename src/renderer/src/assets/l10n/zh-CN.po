@@ -1128,6 +1128,24 @@ msgstr ""
 msgid "支持 WebDAV 和可浏览的 HTTP(S) 目录"
 msgstr ""
 
+msgid "用户名"
+msgstr ""
+
+msgid "密码"
+msgstr ""
+
+msgid "HTTP 会明文传输凭据，建议使用 HTTPS"
+msgstr ""
+
+msgid "认证失败，请检查用户名、密码和目录权限"
+msgstr ""
+
+msgid "请输入有效的用户名"
+msgstr ""
+
+msgid "无法保存凭据，仅在本次页面中使用"
+msgstr ""
+
 msgid "加载目录"
 msgstr ""
 

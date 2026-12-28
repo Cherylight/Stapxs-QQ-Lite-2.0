@@ -1116,36 +1116,6 @@ const msgFunctions = {
         msgFunctions['sendMsgBack'](_, msg, newEchoList)
     },
     /**
-     * 获取收藏表情
-     */
-    getRoamingStamp: (
-        _: string,
-        msg: { [key: string]: any },
-        echoList: string[],
-    ) => {
-        const authStore = useAuthStore()
-        const getCount = Number(echoList[1])
-        const data = msg.data
-        if (msgPath.roaming_stamp.reverse) {
-            data.reverse()
-        }
-        const stickerStore = useStickerStore()
-        const stickerCache = stickerStore.stickerCache ?? []
-        if (stickerCache.length == 0) {
-            stickerStore.stickerCache = data
-        } else if (authStore.jsonMap.roaming_stamp.pagerType == 'full') {
-            // 全量分页模式下不追加
-            if (getCount > stickerCache.length + 48) {
-                // 已经获取到所有内容了
-                data.push('end')
-            }
-            stickerStore.stickerCache = data
-        } else {
-            stickerStore.stickerCache = stickerCache.concat(data)
-        }
-    },
-
-    /**
      * 保存群补充信息
      * @deprecated 功能在后期更新中未被重构检查，可能存在问题
      */

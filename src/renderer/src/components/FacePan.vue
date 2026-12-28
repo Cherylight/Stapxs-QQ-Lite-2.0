@@ -91,7 +91,7 @@
                             <span>{{ $t('一无所有') }}</span>
                         </div>
                         <template v-else-if="stickerStore.stickerCache && stickerStore.stickerCache.length > 0">
-                            <StickerThumb v-for="url in stickerStore.stickerCache.filter(url => url !== 'end')" :key="url"
+                            <StickerThumb v-for="url in stickerStore.stickerCache" :key="url"
                                 v-tooltip="customFaceTooltip(url)"
                                 :images="stickerStore.roamingImages" :url="url"
                                 :alt="'[' + $t('动画表情') + ']'"
@@ -101,14 +101,15 @@
                 </div>
             </div>
             <div v-if="backend.isDesktop() || isWeb" icon="fa-solid fa-folder-open">
-                <div class="system-face-bar custom-face-bar">
+                <div class="system-face-bar custom-face-bar" @scroll="localScroll">
                     <template v-if="recentLocalFacesList.length > 0 && !webFolderEditing">
                         <div class="title">
                             <span>{{ $t('最近使用') }}</span>
                         </div>
                         <div class="face">
                             <StickerThumb v-for="emoji in recentLocalFacesList" :key="emoji.path"
-                                v-tooltip="customFaceTooltip(emoji.url)"
+                                v-tooltip="() => customFaceTooltip(isWeb ? stickerStore.webSession?.preview(emoji.url) ?? '' : emoji.url)"
+                                :session="stickerStore.webSession" @image-error="webImageError"
                                 :images="stickerStore.localImages" :url="emoji.url"
                                 :alt="isWeb ? emoji.name : '[' + $t('动画表情') + ']'"
                                 :tabindex="isWeb ? 0 : undefined"
@@ -161,9 +162,29 @@
                             {{ $t('网络目录地址') }}
                             <input v-model="webFolderInput" class="ss-input" type="url"
                                 placeholder="https://example.com/dav/stickers/" autocomplete="off" :spellcheck="false"
-                                :disabled="!!webFolderRequest" @input="webFolderError = ''">
+                                :disabled="!!webFolderRequest" @input="resetWebLogin">
                         </label>
-                        <p v-if="!webFolderError && !webFolderRequest" class="web-emoji-note">
+                        <div class="web-emoji-login">
+                            <label>
+                                {{ $t('用户名') }}
+                                <input v-model="webUsername" class="ss-input" autocomplete="off"
+                                    autocapitalize="none" :spellcheck="false" :disabled="!!webFolderRequest">
+                            </label>
+                            <label>
+                                {{ $t('密码') }}
+                                <input v-model="webPassword" class="ss-input" type="password"
+                                    autocomplete="off" :disabled="!!webFolderRequest">
+                            </label>
+                        </div>
+                        <label class="web-emoji-remember">
+                            <input v-model="rememberWebLogin" type="checkbox"
+                                :disabled="!!webFolderRequest || !webUsername">
+                            {{ $t('记住密码') }}
+                        </label>
+                        <p v-if="webUsername && webFolderInput.trim().startsWith('http:')" class="web-emoji-note">
+                            {{ $t('HTTP 会明文传输凭据，建议使用 HTTPS') }}
+                        </p>
+                        <p v-else-if="!webFolderError && !webFolderRequest" class="web-emoji-note">
                             {{ $t('支持 WebDAV 和可浏览的 HTTP(S) 目录') }}
                         </p>
                         <div class="web-emoji-form-actions">
@@ -186,8 +207,9 @@
                             <span>{{ $t('暂无图片') }}</span>
                         </div>
                         <template v-else>
-                            <StickerThumb v-for="emoji in localEmojis" :key="emoji.path"
-                                v-tooltip="customFaceTooltip(emoji.url)"
+                            <StickerThumb v-for="emoji in stickerStore.visibleLocalEmojis" :key="emoji.path"
+                                v-tooltip="() => customFaceTooltip(isWeb ? stickerStore.webSession?.preview(emoji.url) ?? '' : emoji.url)"
+                                :session="stickerStore.webSession" @image-error="webImageError"
                                 :images="stickerStore.localImages" :url="emoji.url"
                                 :alt="isWeb ? emoji.name : '[' + $t('动画表情') + ']'"
                                 :tabindex="isWeb ? 0 : undefined"
@@ -219,7 +241,12 @@ import EmojiFace from './EmojiFace.vue'
 import { VueCompData } from '@renderer/function/elements/vueComp'
 import CustomFaceTooltip from './tooltip/CustomFaceTooltip.vue'
 import { useLocalStorage, vTooltip } from '@renderer/function/utils/appUtil'
-import { listWebEmojis, parseWebEmojiFolder, readWebEmoji, type EmojiFolderItem } from '@renderer/function/utils/webEmojiFolder'
+import {
+    listWebEmojis, parseWebEmojiFolder, webEmojiSession, WebEmojiAuthError, type EmojiFolderItem,
+} from '@renderer/function/utils/webEmojiFolder'
+import {
+    forgetWebEmojiLogin, saveWebEmojiLogin, savedWebEmojiLogin,
+} from '@renderer/function/utils/webEmojiCredentials'
 import app from '@renderer/main'
 import StickerThumb from './StickerThumb.vue'
 import { useStickerStore } from '@renderer/state/sticker'
@@ -241,6 +268,9 @@ const emojiFolder = computed<string | null>(() => {
 const webFolderInput = ref(emojiFolder.value ?? '')
 const webFolderEditing = ref(isWeb && !emojiFolder.value)
 const webFolderError = ref('')
+const webUsername = ref('')
+const webPassword = ref('')
+const rememberWebLogin = ref(false)
 const webFolderRequest = shallowRef<AbortController>()
 const webEmojiRequest = shallowRef<AbortController>()
 const localEmojis = computed(() => stickerStore.localEmojis)
@@ -272,8 +302,8 @@ const opened = ref(false)
 watch(() => props.active, active => {
     if (!active) return
     opened.value = true
-    if (stickerStore.stickerCache?.length === 0 && authStore.jsonMap.roaming_stamp) {
-        reloadRoamingStamp()
+    if (!stickerStore.stickerCache) {
+        void requestStickers()
     }
 }, { immediate: true })
 
@@ -308,44 +338,37 @@ function addBaseFace(id: number) {
 //#region == 漫游表情相关函数 ===========
 function reloadRoamingStamp() {
     stickerStore.clearRoaming()
-    stickerStore.stickerCache = undefined
-    if (authStore.jsonMap.roaming_stamp.pagerType == 'full') {
-        // 全量分页，返回所有内容
-        Connector.send(
-            authStore.jsonMap.roaming_stamp.name,
-            { count: 48 },
-            'getRoamingStamp_48',
-        )
-    } else {
-        // 默认不分页，返回所有内容
-        Connector.send(
-            authStore.jsonMap.roaming_stamp.name,
-            {},
-            'getRoamingStamp',
-        )
+    void requestStickers()
+}
+
+async function requestStickers() {
+    const api = authStore.jsonMap?.roaming_stamp
+    if (!api) return
+    const paged = api.pagerType === 'full'
+    try {
+        await stickerStore.loadRoaming(async count => {
+            const { data } = await Connector.callRawApi(api.name, paged ? { count } : {})
+            if (!Array.isArray(data)) throw new Error('Invalid sticker list')
+            return api.reverse ? data.reverse() : data
+        }, paged)
+    } catch {
+        popInfo.add(PopType.ERR, app.config.globalProperties.$t('加载失败'))
     }
 }
+
+function atBottom(e: Event) {
+    const target = e.currentTarget as HTMLElement
+    return target.scrollHeight - target.scrollTop <= target.clientHeight + 1
+}
+
 function stickersScroll(e: Event) {
-    const target = e.target as HTMLDivElement
-    // 如果滚到了底部
-    if (
-        target.scrollHeight - target.scrollTop <
-        target.clientHeight + 0.5
-    ) {
-        if (stickerStore.stickerCache) {
-            if (authStore.jsonMap.roaming_stamp.pagerType == 'full' &&
-                stickerStore.stickerCache[stickerStore.stickerCache.length - 1] != 'end') {
-                const count = 48 + stickerStore.stickerCache.length
-                // 全量分页，返回所有内容（napcat 行为）
-                Connector.send(
-                    authStore.jsonMap.roaming_stamp.name,
-                    { count: count },
-                    'getRoamingStamp_' + count,
-                )
-            }
-        }
-    }
+    if (atBottom(e)) void requestStickers()
 }
+
+function localScroll(e: Event) {
+    if (!webFolderEditing.value && atBottom(e)) stickerStore.showMoreLocal()
+}
+
 function addImgFace(url: string) {
     recordRecentEmoji(recentCustomFacesId, url)
     addSpecialMsg(
@@ -413,19 +436,43 @@ function loadFolderOnSelect(index: number) {
     else void reloadLocalEmojis()
 }
 
+function resetWebLogin() {
+    webUsername.value = ''
+    webPassword.value = ''
+    rememberWebLogin.value = false
+    webFolderError.value = ''
+}
+
 function toggleWebFolderEditor() {
+    resetWebLogin()
     webFolderEditing.value = !webFolderEditing.value
     webFolderInput.value = emojiFolder.value ?? ''
-    webFolderError.value = ''
+    if (webFolderEditing.value && stickerStore.folder === emojiFolder.value) {
+        const session = stickerStore.webSession
+        const login = session?.login()
+        webUsername.value = login?.username ?? ''
+        webPassword.value = login?.password ?? ''
+        rememberWebLogin.value = session?.remembered ?? false
+    }
 }
 
 function clearWebFolder() {
     cancelWebEmojiDownload()
+    forgetWebEmojiLogin(String(authStore.loginInfo.uin))
+    resetWebLogin()
     Option.save('web_emoji_folder', null)
     webFolderInput.value = ''
-    webFolderError.value = ''
     stickerStore.setFolder()
     recentLocalFacesId.value = []
+}
+
+function webImageError(error: unknown) {
+    if (error instanceof WebEmojiAuthError) {
+        if (!webFolderEditing.value) toggleWebFolderEditor()
+        webFolderError.value = '认证失败，请检查用户名、密码和目录权限'
+    } else {
+        webFolderError.value = '无法加载网络目录，请检查目录权限和跨域设置'
+    }
 }
 
 async function loadWebFolder(address: string, save = false) {
@@ -435,23 +482,46 @@ async function loadWebFolder(address: string, save = false) {
         webFolderError.value = '请输入有效的 HTTP(S) 目录地址'
         return
     }
+    if (save && ((!webUsername.value && webPassword.value) || webUsername.value.includes(':'))) {
+        webFolderError.value = '请输入有效的用户名'
+        return
+    }
 
+    const account = String(authStore.loginInfo.uin)
+    const cache = stickerStore.localImages
     const request = new AbortController()
     webFolderRequest.value = request
     webFolderError.value = ''
     const timeout = setTimeout(() => request.abort(), 15000)
     try {
-        const images = await listWebEmojis(folder, request.signal)
-        if (webFolderRequest.value !== request) return
+        const session = stickerStore.folder === folder.href ? stickerStore.webSession : undefined
+        const login = save
+            ? (webUsername.value ? { username: webUsername.value, password: webPassword.value } : undefined)
+            : (session ? session.login() : await savedWebEmojiLogin(account, folder.href))
+        if (cache !== stickerStore.localImages) return
+        request.signal.throwIfAborted()
+        let remembered = save ? !!login && rememberWebLogin.value : (session?.remembered ?? !!login)
+        const images = await listWebEmojis(folder, request.signal, login)
+        if (webFolderRequest.value !== request || cache !== stickerStore.localImages) return
         if (save) {
             cancelWebEmojiDownload()
             Option.save('web_emoji_folder', folder.href)
             webFolderEditing.value = false
+            resetWebLogin()
+            try {
+                forgetWebEmojiLogin(account)
+                if (remembered && login) await saveWebEmojiLogin(account, folder.href, login)
+            } catch {
+                remembered = false
+                webFolderError.value = '无法保存凭据，仅在本次页面中使用'
+            }
+            if (cache !== stickerStore.localImages) return
         }
-        stickerStore.setFolder(folder.href, images)
-    } catch {
-        if (webFolderRequest.value === request) {
-            webFolderError.value = '无法加载网络目录，请检查目录权限和跨域设置'
+        stickerStore.setFolder(folder.href, images, webEmojiSession(images, login, remembered))
+    } catch (error) {
+        if (webFolderRequest.value === request && cache === stickerStore.localImages) {
+            if (!webFolderEditing.value) toggleWebFolderEditor()
+            webImageError(error)
         }
     } finally {
         clearTimeout(timeout)
@@ -469,18 +539,19 @@ function cancelWebEmojiDownload() {
  */
 async function addLocalEmoji(emoji: EmojiFolderItem) {
     let request: AbortController | undefined
-    let timeout: ReturnType<typeof setTimeout> | undefined
     if (isWeb) {
         if (!props.active || webEmojiRequest.value) return
         request = new AbortController()
         webEmojiRequest.value = request
-        timeout = setTimeout(() => request?.abort(), 15000)
     }
 
     try {
         let base64String: string
         if (request) {
-            base64String = await readWebEmoji(emoji.url, request.signal)
+            const session = stickerStore.webSession
+            if (!session) return
+            const dataUrl = await session.read(emoji.url)
+            base64String = dataUrl.slice(dataUrl.indexOf(',') + 1)
             if (webEmojiRequest.value !== request) return
             request.signal.throwIfAborted()
         } else {
@@ -498,12 +569,12 @@ async function addLocalEmoji(emoji: EmojiFolderItem) {
         if(settingsStore.sysConfig.send_face == true) {
             emit('sendMsg')
         }
-    } catch {
+    } catch (error) {
         if (request && webEmojiRequest.value !== request) return
+        if (error instanceof WebEmojiAuthError) return webImageError(error)
         const { $t } = app.config.globalProperties
         popInfo.add(PopType.ERR, $t('添加本地表情失败'))
     } finally {
-        clearTimeout(timeout)
         if (request && webEmojiRequest.value === request) webEmojiRequest.value = undefined
     }
 }
@@ -604,6 +675,20 @@ function customFaceTooltip(url: string): VueCompData<typeof CustomFaceTooltip> {
     width: 100%;
     margin-top: 4px;
     background: var(--color-card-2);
+}
+
+.web-emoji-login {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
+    margin-top: 6px;
+}
+
+.web-emoji-remember {
+    display: flex;
+    gap: 5px;
+    align-items: center;
+    margin-top: 6px;
 }
 
 .web-emoji-form-actions {
