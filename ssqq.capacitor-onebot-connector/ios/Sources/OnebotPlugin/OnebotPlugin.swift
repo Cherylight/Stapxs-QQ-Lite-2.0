@@ -45,6 +45,9 @@ public class OnebotPlugin: CAPPlugin, CAPBridgedPlugin, UIDocumentInteractionCon
         logger.info("** 此插件 swift 版本代码 95% 由 Github Copilot 及 OpenAI ChatGPT 4o 生成 **")
 
         // 注册 implementation 的 onEvent 回调，需要判断下有没有注册过
+        implementation.onSocketEvent = { [weak self] id, type, data in
+            self?.notifyListeners("onebot:event", data: ["connectionId": id, "type": type, "data": data])
+        }
         if implementation.onEvent == nil {
             implementation.onEvent = { type, data in
                 self.notifyListeners("onebot:event", data: [ "type": type, "data": data ])
@@ -53,23 +56,24 @@ public class OnebotPlugin: CAPPlugin, CAPBridgedPlugin, UIDocumentInteractionCon
     }
 
     @objc func connect(_ call: CAPPluginCall) {
-        let url = call.getString("url") ?? ""
-        call.resolve([
-            "success": implementation.connect(url)
-        ])
+        DispatchQueue.main.async {
+            let ok = self.implementation.connect(call.getString("url") ?? "", id: call.getString("connectionId") ?? "")
+            call.resolve(["success": ok])
+        }
     }
 
     @objc func close(_ call: CAPPluginCall) {
-        call.resolve([
-            "success": implementation.close()
-        ])
+        DispatchQueue.main.async {
+            self.implementation.close(id: call.getString("connectionId") ?? "")
+            call.resolve(["success": true])
+        }
     }
 
     @objc func send(_ call: CAPPluginCall) {
-        let data = call.getString("data") ?? ""
-        call.resolve([
-            "success": implementation.send(data)
-        ])
+        DispatchQueue.main.async {
+            let ok = self.implementation.send(call.getString("data") ?? "", id: call.getString("connectionId") ?? "")
+            call.resolve(["success": ok])
+        }
     }
 
     @objc func findService(_ call: CAPPluginCall) {

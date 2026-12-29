@@ -87,7 +87,7 @@ public class OnebotPlugin extends Plugin {
         String value = call.getString("data");
 
         JSObject ret = new JSObject();
-        ret.put("success", webSocketClient != null && webSocketClient.sendMessage(value));
+        ret.put("success", webSocketClient != null && java.util.Objects.equals(call.getString("connectionId"), webSocketClient.connectionId) && webSocketClient.sendMessage(value));
         call.resolve(ret);
     }
 

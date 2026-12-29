@@ -120,7 +120,7 @@ export const backend = {
                 })
             }
             this.listener = (type: string, name: string, callBack: (...args: any[]) => void) => {
-                plugins[type]?.addListener?.(name, callBack)
+                return plugins[type]?.addListener?.(name, callBack)
             }
         }
 
@@ -307,10 +307,10 @@ export const backend = {
                     },
                 }
             } else if(this.isMobile() && type) {
-                this.listener(type, name, callBack)
+                const handle = Promise.resolve(this.listener(type, name, callBack)).catch(() => undefined)
                 return {
-                    ready: Promise.resolve(true),
-                    remove: () => undefined,
+                    ready: handle.then(value => !!value),
+                    remove: () => { void handle.then(value => value?.remove()) },
                 }
             }
         }

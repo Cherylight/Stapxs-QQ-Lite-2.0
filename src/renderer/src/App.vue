@@ -1,4 +1,14 @@
 <template>
+    <div v-if="Connector.recovery.visible" class="connection-notice" role="status">
+        <template v-if="Connector.recovery.failed">
+            连接中断 <button type="button" @click="Connector.retryNow()">
+                重新连接
+            </button>
+        </template>
+        <template v-else>
+            正在恢复连接…
+        </template>
+    </div>
     <div v-if="dev" id="dev-bar" :class="['dev-bar', 'onloading', {
         'win': backend.platform == 'win32'
     }]">
@@ -896,6 +906,122 @@ function afd(event: MouseEvent) {
 
 //#region == 生命周期 ====================================================================
 
+// A new document may replace a frozen tab without firing unload. Keep only
+// navigation metadata, scoped to this tab, and restore after identity checks.
+const resumeKey = 'onebot:last-view'
+// Capture before the initial page render can overwrite the previous view.
+let initialView: string | null = null
+try {
+    initialView = sessionStorage.getItem(resumeKey)
+} catch { /* Storage may be disabled. */ }
+let restoreId = 0
+let restoreType = ''
+
+function viewEndpoint() {
+    const address = loginInfo.address
+    const url = new URL(/^wss?:\/\//.test(address) ? address : 'ws://' + address)
+    return url.origin + url.pathname
+}
+let nativeActive = true
+let suspended = false
+let removeLifecycle: (() => void) | undefined
+
+function saveView() {
+    if (backend.isDesktop() || !loginInfo.status || restoreId) return
+    try {
+        sessionStorage.setItem(resumeKey, JSON.stringify({
+            account: String(authStore.loginInfo.uin),
+            endpoint: viewEndpoint(),
+            page: tags.page,
+            chat: tags.page === 'Messages' && !uiStore.openSideBar ? chatStore.chatInfo.show.id : 0,
+            type: chatStore.chatInfo.show.type,
+            time: Date.now(),
+        }))
+    } catch { /* Storage may be disabled. */ }
+}
+
+watch(() => loginInfo.status, connected => {
+    if (backend.isDesktop()) return
+    restoreId = 0
+    try {
+        const raw = initialView
+        initialView = null
+        if (!connected) return sessionStorage.removeItem(resumeKey)
+        const saved = JSON.parse(raw ?? 'null')
+        if (!saved || saved.account !== String(authStore.loginInfo.uin) ||
+            saved.endpoint !== viewEndpoint() ||
+            Date.now() - saved.time > 86400000 ||
+            !['Friends', 'Messages', 'Options', 'Qzone'].includes(saved.page)) return
+        if (saved.page !== tags.page) changeTab('', saved.page, ['Friends', 'Messages'].includes(saved.page))
+        restoreType = saved.type
+        restoreId = Number(saved.chat) || 0
+    } catch { /* Fall back to normal login. */ }
+}, { flush: 'pre' })
+
+watch(() => contactStore.userList, () => {
+    if (!restoreId || !loginInfo.status || !tags.showChat) return
+    const item = contactStore.userList.find(entry =>
+        Number(restoreType === 'user' ? entry.user_id : entry.group_id) === restoreId)
+    if (!item) return
+    const info = {
+        id: restoreId,
+        type: restoreType,
+        name: item.remark || item.nickname || item.group_name,
+        avatar: item.user_id ? getUserAvatar(item.user_id, authStore.jsonMap): 'https://p.qlogo.cn/gh/' + item.group_id + '/' + item.group_id + '/0',
+    }
+    restoreId = 0
+    uiStore.openSideBar = false
+    changeChat(info)
+    void loadHistory(info)
+}, { flush: 'post' })
+
+watch([() => tags.page, () => chatStore.chatInfo.show.id, () => uiStore.openSideBar], () => {
+    if (chatStore.chatInfo.show.id || !tags.showChat) restoreId = 0
+    saveView()
+}, { flush: 'post' })
+
+function syncActivity() {
+    const active = !suspended && !document.hidden && nativeActive
+    if (!active) saveView()
+    Connector.setActive(active)
+}
+
+function suspendPage() {
+    suspended = true
+    saveView()
+    Connector.setActive(false, true)
+}
+
+function resumePage() {
+    suspended = false
+    syncActivity()
+}
+
+function retryOnline() {
+    if (!document.hidden && !Connector.recovery.failed) Connector.retryNow()
+}
+
+function bindLifecycle() {
+    if (backend.isDesktop()) return
+    const controller = new AbortController()
+    const options = { signal: controller.signal }
+    document.addEventListener('visibilitychange', syncActivity, options)
+    document.addEventListener('freeze', suspendPage, options)
+    document.addEventListener('resume', resumePage, options)
+    window.addEventListener('pagehide', suspendPage, options)
+    window.addEventListener('pageshow', resumePage, options)
+    window.addEventListener('online', retryOnline, options)
+    const handle = backend.isMobile() ? backend.addListener('App', 'appStateChange', ({ isActive }) => {
+        nativeActive = isActive
+        syncActivity()
+    }) : undefined
+    syncActivity()
+    removeLifecycle = () => {
+        controller.abort()
+        handle?.remove()
+    }
+}
+
 onMounted(() => {
     const logger = new Logger()
     window.moYu = () => { return '\x75\x6e\x64\x65\x66\x69\x6e\x65\x64' }
@@ -923,6 +1049,7 @@ onMounted(() => {
     window.onload = async () => {
         await backend.init() // Desktop：初始化客户端功能
         document.documentElement.toggleAttribute('data-web-touch-select-guard', backend.isWeb())
+        bindLifecycle()
 
         if(import.meta.env.DEV) {
             // eslint-disable-next-line
@@ -1198,6 +1325,7 @@ onMounted(() => {
 onUnmounted(() => {
     removeWebNavigation?.()
     document.documentElement.removeAttribute('data-ios-web')
+    removeLifecycle?.()
     // 移除全局点击事件监听器
     document.removeEventListener('click', handleClickOutside)
     window.removeEventListener('resize', updateLayoutState)
@@ -1211,6 +1339,26 @@ onUnmounted(() => {
 </script>
 
 <style scoped>
+.connection-notice {
+    position: fixed;
+    z-index: 9999;
+    top: calc(env(safe-area-inset-top, 0px) + 12px);
+    left: 50%;
+    transform: translateX(-50%);
+    background: #273242;
+    color: white;
+    padding: 7px 14px;
+    border-radius: 18px;
+    font-size: 13px;
+    white-space: nowrap;
+}
+.connection-notice button {
+    background: transparent;
+    color: #9bddff;
+    border: none;
+    cursor: pointer;
+}
+
 /* 应用通知动画 */
 .appmsg-move,
 .appmsg-enter-active,
