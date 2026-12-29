@@ -11,7 +11,7 @@ import app from '@renderer/main'
 
 import { reactive } from 'vue'
 import { LogType, Logger, PopType, PopInfo } from './base'
-import { dispatch, refreshMetaEventWatchdog } from './msg'
+import { dispatch, refreshMetaEventWatchdog, rememberHistoryBoundary, recoverActiveHistory } from './msg'
 
 import { BotActionElem, LoginCacheElem, ConnectionHistoryItem } from './elements/system'
 import { updateMenu } from '@renderer/function/utils/appUtil'
@@ -25,9 +25,6 @@ import { useConnectionStore } from '@renderer/state/connection'
 
 const logger = new Logger()
 const popInfo = new PopInfo()
-
-let retry = 0
-let forceCloseReason: string | undefined = undefined
 
 export let websocket: WebSocket | undefined = undefined
 const WS_PROTOCOL = 'ws' + '://'
@@ -99,266 +96,224 @@ class TimeoutError extends Error {
     }
 }
 
-type AndroidConnection = {
+type Connection = {
     address: string
     token?: string
+    url: string
     id?: string
     open: boolean
-    hasOpened: boolean
-    pausedHandshake: boolean
+    verified: boolean
     retries: number
     timer?: number
+    stream?: EventSource
+    buffered: string[]
 }
 
 export class Connector {
-    private static androidConnection?: AndroidConnection
-    private static androidActive = true
-    private static androidActivityGeneration = 0
-
-    private static isAndroid() {
-        return backend.isMobile() && backend.platform === 'android'
-    }
+    private static current?: Connection
+    private static active = true
+    private static generation = 0
+    private static noticeTimer?: number
+    static recovery = reactive({ busy: false, visible: false, failed: false })
 
     static shouldWatchHeartbeat() {
-        return !this.isAndroid() || (this.androidActive && !document.hidden)
+        return backend.isDesktop() || (this.active && !document.hidden && !this.recovery.busy)
     }
 
-    private static clearAndroidTimer(connection: AndroidConnection) {
-        window.clearTimeout(connection.timer)
-        connection.timer = undefined
+    private static setRecovery(busy: boolean, failed = false) {
+        const state = this.recovery
+        if (busy && state.busy && !failed && !state.failed) return
+        window.clearTimeout(this.noticeTimer)
+        state.busy = busy
+        state.failed = failed
+        state.visible = failed
+        if (busy && !failed) {
+            this.noticeTimer = window.setTimeout(() => { state.visible = true }, 2000)
+        }
     }
 
-    private static startAndroidAttempt(connection: AndroidConnection) {
-        this.clearAndroidTimer(connection)
-        const id = uuid()
-        connection.id = id
-        login.creating = true
-        connection.timer = window.setTimeout(() => {
-            if (this.androidConnection !== connection || connection.id !== id || connection.open) return
-            this.finishAndroidAttempt(1006, undefined, true)
-        }, 10000)
-        void backend.call('Onebot', 'onebot:connect', true, {
-            url: appendAccessToken(connection.address, connection.token),
-            connectionId: id,
-        }).then((started) => {
-            if (started !== true && this.androidConnection === connection && connection.id === id) {
-                this.finishAndroidAttempt(-1, undefined, true)
+    private static stopWatch() {
+        const store = useConnectionStore()
+        clearTimeout(store.metaEventWatchTimer)
+        store.metaEventWatchTimer = undefined
+        store.metaEventTimeoutTriggered = false
+    }
+
+    // Retire the ID before closing. Even synchronous close callbacks are stale.
+    private static retire(c: Connection) {
+        const id = c.id
+        c.id = undefined
+        c.open = c.verified = false
+        window.clearTimeout(c.timer)
+        this.stopWatch()
+        c.stream?.close()
+        c.stream = undefined
+        c.buffered.length = 0
+        const old = websocket
+        websocket = undefined
+        old?.close()
+        if (id && backend.isMobile()) {
+            void backend.call('Onebot', 'onebot:close', false, { connectionId: id, cancel: true })
+        }
+        for (const cancel of this.cancellations.values()) cancel()
+    }
+
+    private static start(c: Connection) {
+        if (!this.active || c !== this.current || c.id) return
+        window.clearTimeout(c.timer)
+        const id = c.id = uuid()
+        login.creating = !login.status
+        if (login.status) this.setRecovery(true)
+        const fail = (code = 1006) => {
+            if (c.id === id) this.failed(c, code)
+        }
+        c.timer = window.setTimeout(fail, 10000)
+        const opened = () => this.receiveEvent('onopen', id, '')
+        const message = (event: MessageEvent) => this.receiveEvent('onmessage', id, event.data)
+        try {
+            if (backend.isMobile()) {
+                void backend.call('Onebot', 'onebot:connect', true, {
+                    url: c.url, connectionId: id,
+                }).then(ok => { if (ok !== true) fail() }, () => fail())
+            } else if (import.meta.env.VITE_APP_SSE_MODE === 'true') {
+                if (import.meta.env.VITE_APP_SSE_SUPPORT === 'false') return opened()
+                const stream = c.stream = new EventSource(appendAccessToken(import.meta.env.VITE_APP_SSE_EVENT_ADDRESS, c.token))
+                stream.onmessage = message
+                stream.onopen = opened
+                // Close before retrying so EventSource and Connector never race.
+                stream.onerror = () => fail()
+            } else {
+                const socket = websocket = new WebSocket(c.url)
+                socket.onopen = opened
+                socket.onmessage = message
+                socket.onclose = event => fail(event.code)
             }
-        })
+        } catch {
+            fail()
+        }
     }
 
-    private static finishAndroidAttempt(code: number, reason?: string, closeNative = false) {
-        const connection = this.androidConnection
-        if (!connection?.id) return
-        const id = connection.id
-        const isNormalClose = Number(code) === 1000
-        connection.id = undefined
-        connection.open = false
-        if (isNormalClose) this.androidConnection = undefined
-        if (login.status) connection.retries = 0
-        this.clearAndroidTimer(connection)
-        if (closeNative) void backend.call('Onebot', 'onebot:close', false, { connectionId: id, cancel: true })
-        this.onclose(code, reason, connection.address, connection.token, false)
-        if (!isNormalClose) this.scheduleAndroidReconnect(connection)
-    }
-
-    private static scheduleAndroidReconnect(connection: AndroidConnection, immediate = false) {
-        if (!this.androidActive || !connection.hasOpened || connection.retries >= 5) return
-        const delay = immediate ? 0 : Math.min(1000 * 2 ** connection.retries, 8000)
-        connection.timer = window.setTimeout(() => {
-            if (!this.androidActive || this.androidConnection !== connection || connection.id) return
-            connection.retries++
-            this.startAndroidAttempt(connection)
+    private static failed(c: Connection, code: number) {
+        if (login.status && c.verified) rememberHistoryBoundary()
+        this.retire(c)
+        login.creating = false
+        if (!login.status || [1008, 4001, 4003, 4401, 4403].includes(code)) {
+            this.current = undefined
+            this.setRecovery(false)
+            this.onclose(code, undefined, c.address, c.token, false)
+            return
+        }
+        if (!this.active) return
+        if (c.retries >= 5) return this.setRecovery(true, true)
+        this.setRecovery(true)
+        const delay = Math.min(1000 * 2 ** c.retries, 8000)
+        c.timer = window.setTimeout(() => {
+            if (!this.active || this.current !== c || c.id) return
+            c.retries++
+            this.start(c)
         }, delay)
     }
 
-    static receiveAndroidEvent(type: string, id: string, data: string) {
-        const connection = this.androidConnection
-        if (!connection?.id || id !== connection.id) return
-        switch (type) {
-            case 'onopen':
-                this.clearAndroidTimer(connection)
-                connection.open = true
-                connection.hasOpened = true
-                connection.pausedHandshake = false
-                login.creating = false
-                this.onopen(connection.address, connection.token)
-                break
-            case 'onmessage':
-                this.onmessage(data)
-                break
-            case 'onclose': {
-                const event = JSON.parse(data)
-                this.finishAndroidAttempt(event.code, event.message)
-                break
+    static retryNow() {
+        const c = this.current
+        if (!c || !this.active || c.id) return
+        c.retries = 0
+        this.start(c)
+    }
+
+    static receiveEvent(type: string, id: string, data: string) {
+        const c = this.current
+        if (!c || id !== c.id) return
+        if (type === 'onclose') {
+            this.failed(c, Number(JSON.parse(data).code))
+        } else if (type === 'onopen') {
+            if (c.open) return
+            c.open = true
+            window.clearTimeout(c.timer)
+            if (login.status) void this.probe(c)
+            else {
+                c.timer = window.setTimeout(() => {
+                    if (c.id === id && !c.verified) this.failed(c, 1006)
+                }, 15000)
+                this.onopen(c.address, c.token)
             }
+        } else if (type === 'onmessage') {
+            this.onmessage(data)
         }
     }
 
-    static setAndroidActive(active: boolean) {
-        if (this.androidActive === active) return
-        this.androidActive = active
-        const generation = ++this.androidActivityGeneration
-        const connection = this.androidConnection
+    static authenticated() {
+        const c = this.current
+        if (!c) return
+        c.verified = true
+        c.retries = 0
+        window.clearTimeout(c.timer)
+        login.creating = false
+        this.setRecovery(false)
+        refreshMetaEventWatchdog(useConnectionStore().heartbeatTime)
+    }
+
+    private static async probe(c: Connection) {
+        const generation = ++this.generation
+        const id = c.id
+        const valid = () => this.active && generation === this.generation && c.id === id
+        this.stopWatch()
+        this.setRecovery(true)
+        try {
+            const result = await this.callRawApi('get_login_info', {}, 5000)
+            if (!valid()) return
+            if ([401, 403].includes(Number(result.retcode))) return this.failed(c, 1008)
+            if (result.status === 'failed' || Number(result.retcode ?? 0) !== 0 || !result.data?.user_id) {
+                return this.failed(c, 1006)
+            }
+            if (String(result.data.user_id) !== String(useAuthStore().loginInfo.uin)) {
+                return this.failed(c, 1008)
+            }
+            this.authenticated()
+            for (const message of c.buffered.splice(0)) this.onmessage(message)
+            void recoverActiveHistory(valid)
+        } catch {
+            if (valid()) this.failed(c, 1006)
+        }
+    }
+
+    static setActive(active: boolean, release = false) {
+        if (this.active === active && !release) return
+        this.active = active
+        this.generation++
+        const c = this.current
+        if (!c) return
         if (!active) {
-            const store = useConnectionStore()
-            clearTimeout(store.metaEventWatchTimer)
-            store.metaEventWatchTimer = undefined
-            if (connection) {
-                this.clearAndroidTimer(connection)
-                if (connection.id && !connection.open) {
-                    const pendingId = connection.id
-                    connection.id = undefined
-                    connection.pausedHandshake = true
-                    login.creating = false
-                    void backend.call('Onebot', 'onebot:close', false, {
-                        connectionId: pendingId,
-                        cancel: true,
-                    })
-                }
-            }
+            if (login.status && c.verified) rememberHistoryBoundary()
+            this.stopWatch()
+            window.clearTimeout(c.timer)
+            if (release || !c.verified) this.retire(c)
             return
         }
-        if (!connection) return
-        if (!connection.id) {
-            if (connection.hasOpened) connection.retries = 0
-            if (connection.pausedHandshake) {
-                connection.pausedHandshake = false
-                this.startAndroidAttempt(connection)
-            } else {
-                this.scheduleAndroidReconnect(connection, true)
-            }
-        } else if (connection.open) {
-            const id = connection.id
-            const isCurrentAttempt = () => generation === this.androidActivityGeneration &&
-                this.androidConnection === connection && connection.id === id
-            // An open native socket can outlive its network route while the app is suspended.
-            void this.callRawApi('get_login_info', {}, 5000).then(() => {
-                if (isCurrentAttempt()) refreshMetaEventWatchdog(useConnectionStore().heartbeatTime)
-            }, () => {
-                if (isCurrentAttempt()) this.finishAndroidAttempt(1006, undefined, true)
-            })
-        }
+        if (this.recovery.failed) return
+        if (c.stream && c.stream.readyState !== EventSource.OPEN) this.retire(c)
+        if (websocket && websocket.readyState !== WebSocket.OPEN) this.retire(c)
+        if (!c.id) this.start(c)
+        else if (c.open && login.status) void this.probe(c)
     }
 
-    /**
-     * 创建 Websocket 连接
-     * @param address 地址
-     * @param token 密钥
-     */
-    static create(
-        address: string,
-        token?: string,
-        wss: boolean | undefined = undefined,
-    ) {
-        const { $t } = app.config.globalProperties
-        const settingsStore = useSettingsStore()
+    static create(address: string, token?: string, _wss?: boolean) {
+        const withoutProtocol = address.replace(/^(wss?|https?):\/\//, '')
+        if (!withoutProtocol.includes('/')) address += '/'
         login.creating = true
-
-        logger.add(LogType.WS, '当前处于 ALL 日志模式。连接器将输出全部收发消息 ……')
-
-        // 确保 address 包含路径部分，避免部分服务器因 HTTP 请求路径为空而返回 400
-        const withoutProtocol = address.replace(/^(wss?|https?):(\/\/)/, '')
-        if (!withoutProtocol.includes('/')) {
-            address = address + '/'
-        }
-
-        if (this.isAndroid()) {
-            if (this.androidConnection) this.clearAndroidTimer(this.androidConnection)
-            const connection = { address, token, open: false, hasOpened: false, pausedHandshake: false, retries: 0 }
-            this.androidConnection = connection
-            this.startAndroidAttempt(connection)
+        if (backend.isDesktop()) {
+            window.setTimeout(() => { login.creating = false }, 10000)
+            void backend.call('Onebot', 'onebot:connect', false, { address, token })
             return
         }
-
-        // 设置连接超时保护
-        window.setTimeout(() => {
-            if (login.creating) login.creating = false
-        }, 10000)
-
-        // Electron 默认使用后端连接模式
-        if (!backend.isWeb()) {
-            logger.add(LogType.WS, '使用后端连接模式')
-            backend.call('Onebot', 'onebot:connect', false,
-                backend.isDesktop() ?  { address: address, token: token, } : { url: appendAccessToken(address, token) })
-            return
-        }
-
-        if(import.meta.env.VITE_APP_SSE_MODE == 'true') {
-            if(import.meta.env.VITE_APP_SSE_SUPPORT == 'false') {
-                // 如果 Bot 不支持 SSE 连接，直接跳过触发连接完成的后续操作
-                // PS：在未连接 SSE 的情况下，ssqq 将会缺失一些功能：
-                // - 新的消息推送、通知推送
-                // - 聊天面板新消息将不会自动更新，但依旧可以通过重新加载面板来获取新消息
-                this.onopen(address, token)
-                return
-            }
-            logger.add(LogType.WS, '使用 SSE 连接模式')
-            const sse = new EventSource(appendAccessToken(import.meta.env.VITE_APP_SSE_EVENT_ADDRESS, token))
-            sse.onopen = () => {
-                login.creating = false
-                this.onopen(address, token)
-            }
-            sse.onmessage = (e) => {
-                this.onmessage(e.data)
-            }
-            sse.onerror = () => {
-                login.creating = false
-                popInfo.add(PopType.ERR, $t('连接不稳定'))
-                return
-            }
-            return
-        } else {
-            // PS：只有在未设定 wss 类型的情况下才认为是首次连接
-            if (wss == undefined) {
-                retry = 0
-            } else {
-                retry++
-            }
-            // 最多自动重试连接五次
-            if (retry > 5) {
-                login.creating = false
-                return
-            }
-
-            let url = appendAccessToken(withWebSocketProtocol(address, false), token)
-            if (address.startsWith(WS_PROTOCOL) || address.startsWith(WSS_PROTOCOL)) {
-                url = appendAccessToken(address, token)
-            } else if (wss == undefined) {
-                // 判断连接类型
-                if (document.location.protocol == 'https:') {
-                    // 判断连接 URL 的协议，https 优先尝试 wss
-                    settingsStore.connectSsl = true
-                    url = appendAccessToken(withWebSocketProtocol(address, true), token)
-                }
-            } else {
-                url = appendAccessToken(withWebSocketProtocol(address, true), token)
-            }
-
-            websocket ??= new WebSocket(url)
-
-            websocket.onopen = () => {
-                login.creating = false
-                this.onopen(address, token)
-            }
-            websocket.onmessage = (e) => {
-                this.onmessage(e.data)
-            }
-            websocket.onclose = (e) => {
-                login.creating = false
-                const reason = forceCloseReason ?? e.reason
-                forceCloseReason = undefined
-                this.onclose(e.code, reason, address, token)
-            }
-            websocket.onerror = (e) => {
-                login.creating = false
-                if (e instanceof ErrorEvent) {
-                    popInfo.add(PopType.ERR, $t('连接失败') + ': ' + e.message)
-                } else {
-                    popInfo.add(PopType.ERR, $t('连接失败') + ': ' + $t('未知错误'))
-                }
-            }
-        }
+        if (this.current) this.retire(this.current)
+        this.setRecovery(false)
+        const secure = backend.isWeb() && document.location.protocol === 'https:'
+        const explicit = /^wss?:\/\//.test(address)
+        const url = explicit ? address : withWebSocketProtocol(address, secure)
+        if (backend.isWeb()) useSettingsStore().connectSsl = url.startsWith(WSS_PROTOCOL)
+        this.current = { address, token, url: appendAccessToken(url, token), open: false, verified: false, retries: 0, buffered: [] }
+        this.start(this.current)
     }
 
     // 连接事件 =====================================================
@@ -391,6 +346,12 @@ export class Connector {
 
     static onmessage(message: string) {
         const data = JSON.parse(message)
+        const c = this.current
+        if (login.status && c && !c.verified && !this.pendingReplies.has(data.echo)) {
+            // Hold live events until this new socket proves its identity.
+            if (data.echo === undefined && c.buffered.length < 256) c.buffered.push(message)
+            return
+        }
         logger.add(LogType.WS, 'GET：', data)
         const echo = data.echo
         if (echo === undefined) {
@@ -406,9 +367,11 @@ export class Connector {
         this.pendingReplies.get(echo)?.(data)
     }
 
+    private static cancellations = new Map<string, () => void>()
     private static pendingReplies = new Map<string, (data: any) => void>()
 
     private static request(action: string, args: { [key: string]: any }, timeout = 50000): Promise<any> {
+        if (this.recovery.busy && action !== 'get_login_info') return Promise.reject(new Error('连接恢复中'))
         const echo = uuid()
         return new Promise((resolve, reject) => {
             const timer = setTimeout(() => {
@@ -418,7 +381,12 @@ export class Connector {
             const clearPending = () => {
                 clearTimeout(timer)
                 this.pendingReplies.delete(echo)
+                this.cancellations.delete(echo)
             }
+            this.cancellations.set(echo, () => {
+                clearPending()
+                reject(new TimeoutError(echo))
+            })
             this.pendingReplies.set(echo, data => {
                 clearPending()
                 resolve(data)
@@ -457,6 +425,13 @@ export class Connector {
         updateMenu({ parent: 'account', id: 'userName', action: 'label', value: $t('连接') })
 
         switch (Number(code)) {
+            case 1008:
+            case 4001:
+            case 4003:
+            case 4401:
+            case 4403:
+                popInfo.add(PopType.ERR, '连接被拒绝或账号已变化，请重新登录')
+                break
             case 1000:
                 popInfo.add(PopType.INFO, $t('连接已断开') + (msg ? (': ' + msg.replace(':', ' - ')) : ''), false)
                 break // 正常关闭
@@ -497,61 +472,22 @@ export class Connector {
      * 正常断开 Websocket 连接
      */
     static close() {
-        const connectionStore = useConnectionStore()
-        if (connectionStore.metaEventWatchTimer) {
-            clearTimeout(connectionStore.metaEventWatchTimer)
-            connectionStore.metaEventWatchTimer = undefined
+        if (backend.isDesktop()) {
+            void backend.call('Onebot', 'onebot:close', false)
+            return
         }
-        connectionStore.metaEventTimeoutTriggered = false
-        forceCloseReason = undefined
-
-        if (this.androidConnection) {
-            const connection = this.androidConnection
-            this.androidConnection = undefined
-            this.clearAndroidTimer(connection)
-            if (connection.id) {
-                void backend.call('Onebot', 'onebot:close', false, {
-                    connectionId: connection.id,
-                    cancel: !connection.open,
-                })
-            }
-            this.onclose(1000, undefined, connection.address, connection.token, false)
-        } else if(!backend.isWeb()) {
-            backend.call('Onebot', 'onebot:close', false)
-        } else {
-            popInfo.add(
-                PopType.INFO,
-                app.config.globalProperties.$t('正在断开链接……'),
-            )
-            if (websocket) websocket.close(1000)
-        }
+        const c = this.current
+        if (!c) return
+        this.retire(c)
+        this.current = undefined
+        this.setRecovery(false)
+        this.onclose(1000, undefined, c.address, c.token, false)
     }
 
     static forceDisconnect(reason: string) {
-        if (this.androidConnection) {
-            this.finishAndroidAttempt(1006, reason, true)
-            return
-        }
-        const connectionStore = useConnectionStore()
-        if (connectionStore.metaEventWatchTimer) {
-            clearTimeout(connectionStore.metaEventWatchTimer)
-            connectionStore.metaEventWatchTimer = undefined
-        }
-        if (connectionStore.metaEventTimeoutTriggered && forceCloseReason === reason) {
-            return
-        }
-        connectionStore.metaEventTimeoutTriggered = true
-        forceCloseReason = reason
-
-        if(!backend.isWeb()) {
-            this.onclose(1006, reason, login.address, login.token)
-            return
-        }
-        if (websocket) {
-            websocket.close(4000, reason)
-            return
-        }
-        this.onclose(1006, reason, login.address, login.token)
+        const c = this.current
+        if (c?.id) this.failed(c, 1006)
+        else if (backend.isDesktop()) this.onclose(1006, reason, login.address, login.token)
     }
 
     /**
@@ -624,6 +560,8 @@ export class Connector {
         args: { [key: string]: any },
         echo: string = name,
     ) {
+        if (this.recovery.busy && name !== 'get_login_info') return
+        const attempt = this.current?.id
         fetch(`${import.meta.env.VITE_APP_SSE_HTTP_ADDRESS}/${name}`, {
             method: 'POST',
             headers: {
@@ -635,6 +573,7 @@ export class Connector {
             if (response.ok) {
                 try {
                     const data = await response.json()
+                    if (!attempt || attempt !== this.current?.id) return
                     data.echo = echo
                     this.onmessage(JSON.stringify(data))
                 } catch (e) {
@@ -663,9 +602,12 @@ export class Connector {
         }
         const json = JSON.stringify(actionData)
         // 发送
-        if(!backend.isWeb()) {
+        if (this.recovery.busy && name !== 'get_login_info') return
+        if (backend.isMobile()) {
+            void backend.call('Onebot', 'onebot:send', false, { data: json, connectionId: this.current?.id })
+        } else if (backend.isDesktop()) {
             backend.call('Onebot', 'onebot:send', false, json)
-        } else if (websocket) {
+        } else if (websocket?.readyState === WebSocket.OPEN) {
             websocket.send(json)
         }
 

@@ -417,7 +417,9 @@
                         </template>
                     </form>
                     <slot name="main-input-button" />
-                    <div @click="sendMsg('sendMsgBack')">
+                    <div :aria-disabled="Connector.recovery.busy"
+                        :style="{ opacity: Connector.recovery.busy ? 0.45 : 1 }"
+                        @click="sendMsg('sendMsgBack')">
                         <font-awesome-icon v-if="details[3].open" :icon="['fas', 'search']" />
                         <font-awesome-icon v-else :icon="['fas', 'angle-right']" />
                     </div>
@@ -919,6 +921,7 @@ watch(() => chat, () => {
         searchJumpTimer = null
     }
     trimReloadPending = false
+    NewMsgNum.value = 0
     suppressListMoveAnimation.value = false
     resetState()
     scrollAnchor.reset(true)
@@ -2839,6 +2842,7 @@ function toMainInput() {
 }
 
 function sendMsg(echo = 'sendMsgBack') {
+    if (Connector.recovery.busy) return
     if (details.value[3].open) {
         return
     }
@@ -2931,8 +2935,8 @@ function updateUnreadCounter(
     wasPinned: boolean,
 ) {
     if (wasPinned || replyLoading.value) return
-    if (changeKind !== 'append' && changeKind !== 'mixed') return
-    const addedCount = countAppendedMessages(oldIds, newIds)
+    if (!oldIds.length || (changeKind !== 'append' && changeKind !== 'mixed' && !NewMsgNum.value)) return
+    const addedCount = countAppendedMessages(oldIds, newIds, NewMsgNum.value)
     if (addedCount <= 0) return
     NewMsgNum.value = NewMsgNum.value !== 0 ? NewMsgNum.value + addedCount : addedCount
     tags.value.showBottomButton = true

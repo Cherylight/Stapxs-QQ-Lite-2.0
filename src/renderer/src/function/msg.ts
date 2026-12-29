@@ -110,6 +110,7 @@ import {
     getHistoryGeneration,
     historyRequestTracker,
 } from './utils/historyRequest'
+import { readRecoveryHistory } from './utils/recoveryHistory'
 import { preserveTrailingLiveMessages } from './utils/chatScrollAnchor'
 
 const popInfo = new PopInfo()
@@ -661,6 +662,70 @@ function persistMessageHistory(selfId: string | number, list: any[]) {
     })
 }
 
+let historyCheckpoint: {
+    generation: number
+    anchor?: { message_id: string | number; time: number }
+} | undefined
+
+export function rememberHistoryBoundary() {
+    const chat = useChatStore()
+    const request = historyRequestTracker.current()
+    if (!request || !historyRequestTracker.isActive(request.generation, chat.chatInfo.show)) return
+    if (historyCheckpoint?.generation === request.generation) return
+    let last
+    for (let i = chat.messageList.length - 1; i >= 0; i--) {
+        const item = chat.messageList[i]
+        if (item.message_id != null && !item.fake_msg) {
+            last = item
+            break
+        }
+    }
+    historyCheckpoint = {
+        generation: request.generation,
+        anchor: last && { message_id: last.message_id, time: Number(last.time) },
+    }
+}
+
+export async function recoverActiveHistory(connected: () => boolean) {
+    const chat = useChatStore()
+    const info = chat.chatInfo.show
+    const previous = historyRequestTracker.current()
+    const map = useAuthStore().jsonMap.message_list
+    if (!map || !previous || info.id <= 0 || !historyRequestTracker.isActive(previous.generation, info)) return
+    const anchor = previous.generation === historyCheckpoint?.generation ? historyCheckpoint.anchor : undefined
+    // Supersede replies sent before suspension, including a delayed local DB read.
+    const request = historyRequestTracker.begin(info)
+    historyCheckpoint = { generation: request.generation, anchor }
+    const active = () => connected() && historyRequestTracker.isActive(request.generation, chat.chatInfo.show)
+    const ui = useUIStore()
+    ui.nowGetHistory = false
+    ui.historyBeforeTime = undefined
+    ui.loadHistoryFail = false
+    const group = info.type === 'group'
+    const action = (group ? map.name : map.private_name) ?? 'get_chat_history'
+    try {
+        const messages = await readRecoveryHistory(anchor, map.pagerType, async (cursor, count) => {
+            const response = await Connector.callRawApi(action, {
+                [group ? 'group_id' : 'user_id']: info.id,
+                message_id: cursor,
+                count,
+            }, 10000)
+            if (response?.status === 'failed' || Number(response?.retcode ?? 0) !== 0 ||
+                !Array.isArray(response?.data?.messages)) throw new Error('Invalid history response')
+            return response.data.messages
+        }, active)
+        if (!active()) return
+        if (messages.length) {
+            await saveMsg({ data: { messages } }, 'bottom', active, true)
+        }
+        if (active()) historyCheckpoint = undefined
+    } catch (error) {
+        if (!active()) return
+        ui.loadHistoryFail = true
+        logger.error(error as Error, '恢复会话历史失败')
+    }
+}
+
 function handleChatHistoryResponse(
     msg: { [key: string]: any },
     echoList?: string[],
@@ -772,6 +837,7 @@ const msgFunctions = {
             // 完成登陆初始化
             authStore.loginInfo = data
             login.status = true
+            Connector.authenticated()
 
             // 保存用户信息到连接历史
             saveConnectionToHistory(login.address, login.token, data.uin, data.nickname)

@@ -47,7 +47,18 @@ export function classifyMessageListChange(
 export function countAppendedMessages(
     prevIds: string[],
     nextIds: string[],
+    unread = 0,
 ): number {
+    // A live message can arrive before older offline messages. Count new
+    // identities after the last read row, even when the final row is unchanged.
+    if (unread > 0) {
+        const boundary = prevIds[prevIds.length - unread - 1]
+        const index = nextIds.indexOf(boundary)
+        if (index >= 0) {
+            const known = new Set(prevIds)
+            return nextIds.slice(index + 1).filter(id => !known.has(id)).length
+        }
+    }
     if (nextIds.length === 0) return 0
     const prevLast = prevIds.at(-1)
     if (prevLast === undefined) return nextIds.length

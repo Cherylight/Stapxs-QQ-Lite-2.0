@@ -11,31 +11,32 @@ import os
 
     private var client: WebSocketClient?
 
-    @objc public func connect(_ url: String) {
+    var onSocketEvent: ((String, String, String) -> Void)?
 
-        let url = URL(string: url)!
-        if(client != nil) {
-            client?.disconnect()
-        }
-        // 使用 GCD 创建 WebSocket 连接
-        DispatchQueue.global().async {
-            let client = WebSocketClient(url: url, onEvent: { type, data in
-                if let onEvent = self.onEvent {
-                    onEvent(type, data)
-                }
-            })
-            client.connect()
-            // 全局保存 client 对象，避免被销毁
-            self.client = client
-        }
-    }
-
-    @objc public func send(_ data: String) {
-        client?.sendMessage(data)
-    }
-
-    @objc public func close() {
+    func connect(_ address: String, id: String) -> Bool {
+        guard let url = URL(string: address), let scheme = url.scheme,
+              ["ws", "wss"].contains(scheme), url.host != nil else { return false }
         client?.disconnect()
+        let next = WebSocketClient(url: url, id: id) { [weak self] type, data in
+            guard let self = self, self.client?.id == id else { return }
+            if type == "onclose" { self.client = nil }
+            self.onSocketEvent?(id, type, data)
+        }
+        client = next
+        next.connect()
+        return true
+    }
+
+    func send(_ data: String, id: String) -> Bool {
+        guard let active = client, active.id == id else { return false }
+        active.sendMessage(data)
+        return true
+    }
+
+    func close(id: String) {
+        guard client?.id == id else { return }
+        client?.disconnect()
+        client = nil
     }
 
     @objc public func findService() {
