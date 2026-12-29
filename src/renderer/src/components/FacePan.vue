@@ -230,7 +230,7 @@ import {
     MsgItemElem,
     SQCodeElem,
 } from '@renderer/function/elements/information'
-import { computed, ComputedRef, onBeforeUnmount, Ref, ref, ShallowRef, shallowRef, watch } from 'vue'
+import { computed, onBeforeUnmount, ref, shallowRef, watch } from 'vue'
 import { Connector } from '@renderer/function/connect'
 import { backend } from '@renderer/runtime/backend'
 import Option from '@renderer/function/option'
@@ -240,7 +240,8 @@ import Emoji from '@renderer/function/model/emoji'
 import EmojiFace from './EmojiFace.vue'
 import { VueCompData } from '@renderer/function/elements/vueComp'
 import CustomFaceTooltip from './tooltip/CustomFaceTooltip.vue'
-import { useLocalStorage, vTooltip } from '@renderer/function/utils/appUtil'
+import { useRecentEmoji } from '@renderer/state/recentEmoji'
+import { vTooltip } from '@renderer/function/utils/appUtil'
 import {
     listWebEmojis, parseWebEmojiFolder, webEmojiSession, WebEmojiAuthError, type EmojiFolderItem,
 } from '@renderer/function/utils/webEmojiFolder'
@@ -275,12 +276,12 @@ const webFolderRequest = shallowRef<AbortController>()
 const webEmojiRequest = shallowRef<AbortController>()
 const localEmojis = computed(() => stickerStore.localEmojis)
 
-const { recordList: recentEmojisId, showList: recentEmojisList } =
-    getRecentEmojiRecord<number>('recent-emojis-id')
-const { recordList: recentCustomFacesId, showList: recentCustomFacesList } =
-    getRecentEmojiRecord<string>('recent-custom-faces-id')
-const { recordList: recentLocalFacesId, showList: _recentLocalFacesList } =
-    getRecentEmojiRecord<string>(isWeb ? 'recent-web-faces-id' : 'recent-local-faces-id')
+const { record: recordBaseFace, ranked: recentEmojisList } =
+    useRecentEmoji<number>('recent-emojis-id')
+const { record: recordCustomFace, ranked: recentCustomFacesList } =
+    useRecentEmoji<string>('recent-custom-faces-id')
+const { record: recordLocalFace, clear: clearLocalHistory, ranked: _recentLocalFacesList } =
+    useRecentEmoji<string>(isWeb ? 'recent-web-faces-id' : 'recent-local-faces-id')
 
 const recentLocalFacesList = computed(()=>{
     const list: EmojiFolderItem[] = []
@@ -328,7 +329,7 @@ function addSpecialMsg(json: MsgItemElem, addText: boolean) {
     })
 }
 function addBaseFace(id: number) {
-    recordRecentEmoji(recentEmojisId, id)
+    recordBaseFace(id)
     if (id < 5000)
         addSpecialMsg({ type: 'face', id: id }, true)
     else
@@ -370,7 +371,7 @@ function localScroll(e: Event) {
 }
 
 function addImgFace(url: string) {
-    recordRecentEmoji(recentCustomFacesId, url)
+    recordCustomFace(url)
     addSpecialMsg(
         { type: 'image', file: url, subType: 1 },
         true,
@@ -463,7 +464,7 @@ function clearWebFolder() {
     Option.save('web_emoji_folder', null)
     webFolderInput.value = ''
     stickerStore.setFolder()
-    recentLocalFacesId.value = []
+    clearLocalHistory()
 }
 
 function webImageError(error: unknown) {
@@ -558,7 +559,7 @@ async function addLocalEmoji(emoji: EmojiFolderItem) {
             base64String = await backend.call(undefined, 'sys:readFileAsBase64', true, emoji.path)
         }
 
-        recordRecentEmoji(recentLocalFacesId, emoji.path)
+        recordLocalFace(emoji.path)
 
         // 发送 base64 格式的图片
         addSpecialMsg(
@@ -577,66 +578,6 @@ async function addLocalEmoji(emoji: EmojiFolderItem) {
     } finally {
         if (request && webEmojiRequest.value === request) webEmojiRequest.value = undefined
     }
-}
-//#endregion
-
-//#region == 最近表情相关函数 ===========
-function getRecentEmojiRecord<T>(storeId: string): {
-    recordList: Ref<T[]>
-    showList: ComputedRef<T[]>
-} {
-    const recordList = useLocalStorage<T[]>(storeId, [])
-    const showList = computed(() => {
-        if (settingsStore.sysConfig.record_recent_emoji === 'none') {
-            return []
-        } else if (settingsStore.sysConfig.record_recent_emoji === 'order') {
-            return recordList.value.slice(0, 30)
-        } else {
-            const timesMap = new Map<T, number>()
-            for (const id of recordList.value) {
-                timesMap.set(id, (timesMap.get(id) || 0) + 1)
-            }
-            return Array.from(timesMap.entries())
-                .sort((a, b) => b[1] - a[1])
-                .map((entry) => entry[0])
-                .slice(0, 30)
-        }
-    })
-
-    return {
-        recordList,
-        showList,
-    }
-}
-
-function recordRecentEmoji<T>(recordList: ShallowRef<T[]>, id: T) {
-    if (settingsStore.sysConfig.record_recent_emoji === 'none') return
-    let limit: number
-    switch (settingsStore.sysConfig.record_recent_emoji) {
-        case 'order':
-            limit = 30
-            break
-        case '100times':
-            limit = 100
-            break
-        case '500times':
-            limit = 500
-            break
-        default:
-            throw new Error('Invalid recent emoji record setting')
-    }
-    const list = recordList.value
-    if (settingsStore.sysConfig.record_recent_emoji === 'order') {
-        const index = list.indexOf(id)
-        if (index !== -1) {
-            list.splice(index, 1)
-        }
-    }
-    list.unshift(id)
-    if (list.length > limit) {
-        list.pop()
-    }
-    recordList.value = list
 }
 //#endregion
 

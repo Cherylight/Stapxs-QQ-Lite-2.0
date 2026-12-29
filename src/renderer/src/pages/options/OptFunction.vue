@@ -260,7 +260,7 @@
                         id="opt-function-recent-emoji"
                         v-model="settingsStore.sysConfig.record_recent_emoji"
                         name="record_recent_emoji"
-                        title="record_recent_emoji">
+                        title="record_recent_emoji" @change="save">
                         <option value="none">
                             {{ $t('不记录') }}
                         </option>

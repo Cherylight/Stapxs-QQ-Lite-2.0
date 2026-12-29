@@ -465,7 +465,7 @@
                     <div v-if="chatStore.chatInfo.show.type == 'group'"
                         v-show="tags.menuDisplay.showRespond"
                         :class="'ss-card respond' + (tags.menuDisplay.respond ? ' open' : '')">
-                        <button v-for="num in (tags.menuDisplay.respond ? Emoji.responseId : Emoji.responseId.slice(0, 5))"
+                        <button v-for="num in (tags.menuDisplay.respond ? recentResponses.ids : recentResponses.ids.slice(0, 5))"
                             :key="'respond-' + num" type="button"
                             :aria-pressed="hasOwnReaction(selectedMsg, num)"
                             :aria-label="Emoji.get(num)?.description ?? $t('表情')"
@@ -688,6 +688,7 @@ import { Img } from '@renderer/function/model/img'
 import { useSessionHistoryStore } from '@renderer/state/sessionHistory'
 import { useConnectionStore } from '@renderer/state/connection'
 import { useUIStore } from '@renderer/state/ui'
+import { useRecentResponses } from '@renderer/state/recentEmoji'
 import { useSettingsStore } from '@renderer/state/settings'
 import { useAuthStore } from '@renderer/state/auth'
 import { useChatStore } from '@renderer/state/chat'
@@ -2170,6 +2171,7 @@ function forwardMsg(data: UserFriendElem & UserGroupElem) {
     })
 }
 
+const recentResponses = useRecentResponses()
 const pendingReactions = new Set<string>()
 
 function hasOwnReaction(message: any, num: number): boolean {
@@ -2203,6 +2205,7 @@ async function sendRespond(num: number, target?: any) {
             throw new Error('Reaction failed')
         }
         if (authStore.loginInfo.uin !== self) return
+        if (add) recentResponses.recordResponse(num)
         chatStore.rememberReaction(self, { group_id, message_id, user_id: self, is_add: add, likes: [{ emoji_id: num }] })
     } catch {
         new PopInfo().add(PopType.ERR, $t('表情回应失败'))
