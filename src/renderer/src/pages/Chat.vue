@@ -83,6 +83,10 @@
                 <NoticeBody v-if="uiStore.nowGetHistory && list.length > 0"
                     :data="{ sub_type: 'time', time: list[0].time }" />
                 <TransitionGroup ref="msgListGroup"
+                    :appear="!settingsStore.sysConfig.opt_fast_animation && list.length > 0"
+                    appear-from-class="msglist-appear-from"
+                    appear-active-class="msglist-appear-active"
+                    :key="chat.show.type + ':' + chat.show.id"
                     :name="settingsStore.sysConfig.opt_fast_animation || suppressListMoveAnimation ? '' : 'msglist'"
                     tag="div">
                     <template v-for="(msgIndex, index) in list">
@@ -982,13 +986,11 @@ onMounted(() => {
         return scrollAnchor.scrollToTarget(target, options)
     })
 
-    updateList(
-        list.map((item) => item.message_id + '_' + item.fake_msg),
-        [],
-    )
-    watch(() => list.map((item) => item.message_id + '_' + item.fake_msg),
-        (newIds, oldIds = []) => {
-            updateList(newIds, oldIds)
+    const displayedIds = () => list.map(item => item.message_id + '_' + item.fake_msg)
+    updateList(displayedIds(), [])
+    watch([displayedIds, () => chat.show.type + ':' + chat.show.id],
+        ([newIds, session], [oldIds, previous]) => {
+            updateList(newIds, session === previous ? oldIds : [])
         },
     )
     watch(() => chat.info.jin_info.list.length, () => {
@@ -1081,10 +1083,22 @@ function updateChatPadding() {
         .filter((child): child is HTMLElement =>
             child instanceof HTMLElement && child.offsetHeight > 0,
         )
-    const contentTop = contentBlocks.length > 0? contentBlocks.reduce(
-            (top, child) => Math.min(top, child.getBoundingClientRect().top),
-            Number.POSITIVE_INFINITY,
-        ): morePan.getBoundingClientRect().top
+    // Collapse the input gap continuously with the toolbar, including
+    // the last frame when the clipped row no longer contributes height.
+    const inputRow = morePan.children[1]
+    let contentTop = morePan.getBoundingClientRect().bottom
+    for (const child of contentBlocks) {
+        const rect = child.getBoundingClientRect()
+        let top = rect.top
+        if (child.classList.contains('more-detail') && inputRow && child.firstElementChild) {
+            const gap = Number.parseFloat(getComputedStyle(inputRow).paddingTop) || 0
+            const rowHeight = child.firstElementChild.getBoundingClientRect().height
+            const height = Number.parseFloat(getComputedStyle(child).height)
+            if (rowHeight) top += gap * (1 - Math.min(1, height / rowHeight))
+        }
+        contentTop = Math.min(contentTop, top)
+    }
+    if (!contentBlocks.length) contentTop = morePan.getBoundingClientRect().top
     const chatBottom = chatPan.getBoundingClientRect().bottom
     padding.style.height = Math.max(0, chatBottom - contentTop) + 'px'
     scrollAnchor.reconcile()
@@ -1113,9 +1127,7 @@ function setupChatPaddingObserver() {
         scheduleChatPaddingUpdate()
         return
     }
-    sendMoreResizeObserver = new ResizeObserver(() => {
-        scheduleChatPaddingUpdate()
-    })
+    sendMoreResizeObserver = new ResizeObserver(updateChatPadding)
     sendMoreResizeObserver.observe(morePan)
     scheduleChatPaddingUpdate()
 }
@@ -1270,7 +1282,7 @@ async function loadLocalOlderHistory(firstMsgId: string | number, firstMsgTime: 
         historyRequest.generation, chatStore.chatInfo.show)) return
     if (local.length === 0) return
     const existingIds = new Set(chatStore.messageList.map(message => String(message.message_id ?? '')))
-    const added = local.filter(message => {
+    const added = chatStore.recent.filterRecalled(local).filter(message => {
         const id = String(message?.message_id ?? '')
         return id.length === 0 || !existingIds.has(id)
     })
@@ -3293,6 +3305,16 @@ function exitWin() {
 
 <style scoped>
     /* 消息动画 */
+    @media (prefers-reduced-motion: no-preference) {
+        .msglist-appear-from {
+            opacity: 0;
+        }
+
+        .msglist-appear-active {
+            transition: opacity 160ms ease-out;
+        }
+    }
+
     .msglist-move {
         transition: all 0.3s;
     }

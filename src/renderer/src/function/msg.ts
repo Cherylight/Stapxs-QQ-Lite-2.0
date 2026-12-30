@@ -968,6 +968,7 @@ const msgFunctions = {
                     chatStore.chatInfo.show,
                 )) return
                 if (!list || list.length === 0) return
+                list = chatStore.recent.filterRecalled(list)
                 const inserted = insertHistorySegmentAtAnchor(
                     chatStore.messageList,
                     anchorMsgId,
@@ -1786,7 +1787,7 @@ async function saveMsg(
     const chatStore = useChatStore()
     const beforeTime = Number(uiStore.historyBeforeTime)
     const hasBoundary = Number.isFinite(beforeTime)
-    list = filterSavedHistory(list, append, beforeTime)
+    list = chatStore.recent.filterRecalled(filterSavedHistory(list, append, beforeTime))
     if (hasBoundary && append === 'top' && list.length === 0) {
         uiStore.historyBeforeTime = undefined
         uiStore.nowGetHistory = false
@@ -1845,7 +1846,8 @@ function applySavedMessages(
         return true
     }
     const mixed = settings.enable_local_history && settings.mixed_load_messages !== false
-    const messages = isAppend || mixed ? mergeMessagesByIdAndTime(chatStore.messageList, list) : list
+    const messages = isAppend || mixed ? mergeMessagesByIdAndTime(chatStore.messageList, list)
+        : preserveTrailingLiveMessages(chatStore.messageList, list)
     replaceMessageListInPlace(messages)
     return true
 }
@@ -2291,7 +2293,7 @@ function revokeMsg(_: string, msg: any) {
     const authStore = useAuthStore()
     const chatStore = useChatStore()
     // 清除通知
-    const isGroup = msg.notice_type.includes('group')
+    const isGroup = msg.group_id != null || msg.notice_type?.includes('group')
     const chatId = isGroup ? msg.group_id : msg.user_id
     new Notify().closeAll(chatId)
 
@@ -2299,6 +2301,7 @@ function revokeMsg(_: string, msg: any) {
     const msgId = msg.message_id
     if (msgId == null) return
     const selfId = authStore.loginInfo.uin
+    chatStore.recent.revoke(selfId, { type: isGroup ? 'group' : 'user', id: chatId }, msgId)
     void dbRevokeMessage(selfId, String(msgId))
     const chat: HistoryChat = { id: Number(chatId), type: isGroup ? 'group' : 'private' }
     const localHistory = isTauriHistoryAvailable()
@@ -2366,9 +2369,12 @@ function newMsg(_: string, data: any) {
         const isImportant = senderInfo?.class_id == 9999
 
         // 预发送消息填充 ============================================
+        const peer = info.group_id == null && sender == loginId ? info.target_id ?? id : id
+        const incomingChat = { type: info.group_id == null ? 'user' : 'group', id: peer }
+        const isCurrentChat = peer == showId && incomingChat.type === chatStore.chatInfo.show.type
         // 列表内最近的一条 fake_msg（倒序查找）
         let fakeMsg = null as any
-        for (let i = chatStore.messageList.length - 1; i > 0; i--) {
+        for (let i = chatStore.messageList.length - 1; isCurrentChat && i > 0; i--) {
             const msg = chatStore.messageList[i]
             if (msg.fake_msg != undefined && sender == loginId) {
                 fakeMsg = msg
@@ -2410,14 +2416,20 @@ function newMsg(_: string, data: any) {
             // 保存到本地历史
             saveMessagesWithSideEffects(authStore.loginInfo.uin, list)
             data = list[0]
+            if (!isCurrentChat) {
+                chatStore.recent.append(loginId, incomingChat, data, compareMessageOrder)
+            }
         }
 
         // 显示消息 ============================================
-        if (id === showId || info.target_id == showId) {
+        if (isCurrentChat) {
             // 如果有正在输入的提示，清除它
             chatStore.chatInfo.show.appendInfo = undefined
             // 保存消息
-            saveMsg(buildMsgList([data]), 'bottom')
+            const view = chatStore.chatInfo
+            saveMsg(buildMsgList([data]), 'bottom', () =>
+                chatStore.chatInfo === view && view.show.id == showId,
+            )
             // 抽个签
             const num = randomNum(0, 10000)
             if (num >= 400 && num <= 500) {
@@ -2647,6 +2659,7 @@ export function resetRimtime(resetAll = false) {
                 jin_info: { list: [] as { [key: string]: any }[], pages: 0 },
             },
         })
+        chatStore.recent.clear()
         chatStore.messageList = []
         // Reset connection store
         const connectionStore = useConnectionStore()

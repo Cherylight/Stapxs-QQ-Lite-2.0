@@ -494,7 +494,7 @@ test('source invariants cover msg.ts, appUtil.ts, Chat.vue, and chat.css fixes',
     // Sourcery #6 & #7: verify loadHistory only clears when clearBeforeLoad and scrollToMsg invokes registered jump handler
     const loadHistoryMatch = appUtil.match(/export async function loadHistory[\s\S]*?\n\}/)
     assert.ok(loadHistoryMatch)
-    assert.match(loadHistoryMatch[0], /if\s*\(clearBeforeLoad\)\s*\{\s*\r?\n\s*chatStore\.messageList = \[\]/)
+    assert.match(loadHistoryMatch[0], /if\s*\(clearBeforeLoad\)\s*\{\s*\r?\n\s*const cached = chatStore\.recent\.open[\s\S]*?chatStore\.messageList = info\.jump \? \[\] : cached/)
     const scrollToMsgMatch = appUtil.match(/export function scrollToMsg[\s\S]*?\n\}/)
     assert.ok(scrollToMsgMatch)
     assert.match(scrollToMsgMatch[0], /chatScrollJumpHandler\?\.\(msg,/)
@@ -511,4 +511,22 @@ test('source invariants cover msg.ts, appUtil.ts, Chat.vue, and chat.css fixes',
     assert.match(chatVue, /classifyMessageListChange/)
     assert.match(chatVue, /function chatScroll\(event: Event, pass: boolean\) \{\s*\r?\n\s*if \(pass\) return/)
     assert.match(chatVue, /searchJumpTimer/)
+})
+
+test('native bottom overscroll returns without a second scroll or losing the pin', () => {
+    const tl = createMockTimeline({ initialHeights: [400, 400, 400] })
+    tl.anchor.scrollToBottom()
+    tl.pan.dispatch('touchstart')
+    tl.userScrollTo(655)
+    tl.userScrollTo(630)
+    tl.pan.dispatch('touchend')
+    for (const top of [620, 607, 601, 600]) {
+        tl.userScrollTo(top)
+        tl.anchor.reconcile()
+        assert.equal(tl.pan.scrollTop, top)
+        assert.equal(tl.anchor.isPinnedToBottom(), true)
+    }
+    assert.deepEqual(tl.pinnedHistory, [])
+    tl.userScrollTo(595)
+    assert.equal(tl.anchor.isPinnedToBottom(), false)
 })

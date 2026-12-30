@@ -156,7 +156,8 @@ export async function loadHistory(
     const clearBeforeLoad = options?.clearBeforeLoad !== false
 
     if (clearBeforeLoad) {
-        chatStore.messageList = []
+        const cached = chatStore.recent.open(authStore.loginInfo.uin, info)
+        chatStore.messageList = info.jump ? [] : cached
     }
     uiStore.nowGetHistory = false
     uiStore.canLoadHistory = true
@@ -165,7 +166,7 @@ export async function loadHistory(
 
     // 本地有数据时立即显示，同时仍发网络请求以获取最新消息（避免遗漏）
     if (
-        clearBeforeLoad &&
+        clearBeforeLoad && !chatStore.messageList.length &&
         settingsStore.sysConfig.enable_local_history &&
         settingsStore.sysConfig.mixed_load_messages !== false
     ) {
@@ -179,8 +180,8 @@ export async function loadHistory(
             chatStore.chatInfo.show,
         )) return false
 
-        if (localMsgs.length > 0) {
-            chatStore.messageList = localMsgs
+        if (localMsgs.length > 0 && !chatStore.messageList.length) {
+            chatStore.messageList = chatStore.recent.filterRecalled(localMsgs)
         }
     }
 
