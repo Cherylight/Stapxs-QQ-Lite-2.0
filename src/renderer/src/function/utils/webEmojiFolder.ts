@@ -1,3 +1,5 @@
+import { stickerDisk } from './stickerCache.ts'
+
 export interface EmojiFolderItem {
     name: string
     path: string
@@ -134,7 +136,7 @@ function collectImages(links: DirectoryLink[], folder: URL): EmojiFolderItem[] {
     return [...images.values()].sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }))
 }
 
-async function imageData(url: string, signal: AbortSignal, login?: WebEmojiLogin): Promise<string> {
+async function imageData(url: string, signal: AbortSignal, login?: WebEmojiLogin): Promise<Blob> {
     const response = await fetch(url, { ...requestOptions(login), signal, cache: 'no-cache' })
     checkAuth(response)
     if (!response.ok) throw new Error('Could not download the emoji image')
@@ -145,136 +147,131 @@ async function imageData(url: string, signal: AbortSignal, login?: WebEmojiLogin
         throw new Error('The emoji URL did not return an image')
     }
 
-    return new Promise((resolve, reject) => {
-        const reader = new FileReader()
-        reader.onload = () => resolve(String(reader.result))
-        reader.onerror = () => reject(reader.error)
-        reader.readAsDataURL(image)
-    })
+    return image
 }
 
-const imagePrefix = 'ssqq:web-sticker:v1:'
-const imageBudget = 2 * 1024 * 1024
+const legacyPrefix = 'ssqq:web-sticker:v1:'
 
-// Key suffixes carry the data length so a directory refresh need not read every image.
-function imageCache(account: string, items: EmojiFolderItem[]) {
-    const prefix = imagePrefix + account + ':'
-    const names = new Set(items.map(item => encodeURIComponent(item.name)))
-    const keys = new Map<string, string>()
+function legacyEntries(account: string) {
+    const prefix = legacyPrefix + account + ':'
+    const entries: [string, string][] = []
     try {
-        const storage = localStorage
-        let used = 0
-        for (let i = storage.length - 1; i >= 0; i--) {
-            const key = storage.key(i)
-            if (!key?.startsWith(imagePrefix)) continue
-            const name = key.slice(prefix.length, key.lastIndexOf(':'))
-            if (key.startsWith(prefix)) {
-                if (!names.has(name)) {
-                    storage.removeItem(key)
-                    continue
-                }
-                keys.set(name, key)
+        for (let i = 0; i < localStorage.length; i++) {
+            const key = localStorage.key(i)
+            if (key?.startsWith(prefix)) entries.push([key, key.slice(prefix.length, key.lastIndexOf(':'))])
+        }
+    } catch { /* The old storage may be unavailable. */ }
+    return entries
+}
+
+async function migrateFolder(account: string, names: Set<string>, active: () => boolean) {
+    const scope = 'web:' + account
+    await stickerDisk.prune(scope, names)
+    for (const [key, name] of legacyEntries(account)) {
+        if (!active()) return
+        try {
+            const raw = localStorage.getItem(key)
+            if (!raw) continue
+            if (names.has(name)) {
+                const match = /^([^:]+):data:(image\/[\w.+-]+|application\/octet-stream);base64,(.+)$/i.exec(raw)
+                if (!match) continue
+                const bytes = Uint8Array.from(atob(match[3]), char => char.charCodeAt(0))
+                const blob = new Blob([bytes], { type: match[2] })
+                if (!await stickerDisk.save([scope, name], match[1], blob, true)) continue
             }
-            used += Number(key.slice(key.lastIndexOf(':') + 1)) || 0
-        }
-        return {
-            read(name: string, version: string) {
-                try {
-                    const key = keys.get(name)
-                    const value = key && storage.getItem(key)
-                    if (!value?.startsWith(version + ':') || value.length !== Number(key?.split(':').pop())) return undefined
-                    const data = value.slice(version.length + 1)
-                    if (/^data:(?:image\/[\w.+-]+|application\/octet-stream);base64,/i.test(data)) return data
-                } catch { /* Storage is optional. */ }
-                return undefined
-            },
-            write(name: string, version: string, data: string) {
-                try {
-                    const value = version + ':' + data
-                    const previous = keys.get(name)
-                    if (previous) {
-                        storage.removeItem(previous)
-                        keys.delete(name)
-                        used -= Number(previous.split(':').pop())
-                    }
-                    if (used + value.length > imageBudget) return
-                    const key = prefix + name + ':' + value.length
-                    storage.setItem(key, value)
-                    keys.set(name, key)
-                    used += value.length
-                } catch { /* Fall back to the session cache on quota errors. */ }
-            },
-        }
-    } catch {
-        return undefined
+            if (localStorage.getItem(key) === raw) localStorage.removeItem(key)
+        } catch { /* Ignore a damaged entry without interrupting other files. */ }
     }
 }
 
 export function clearWebEmojiCache(account: string) {
-    imageCache(account, [])
+    return migrateFolder(account, new Set(), () => true)
 }
 
-// 仅为该目录返回的文件授权。缩略图、预览与发送共用同一份图片数据。
+async function versionFor(identity: string, sensitive: boolean) {
+    if (!globalThis.crypto?.subtle) return sensitive ? undefined : encodeURIComponent(identity)
+    const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(identity))
+    return btoa(String.fromCharCode(...new Uint8Array(digest)))
+}
+
+// Only URLs from the authenticated listing may access cached or remote files.
 export function webEmojiSession(
     items: EmojiFolderItem[], login?: WebEmojiLogin, remembered = false,
     account?: string, folder?: string,
 ) {
     const allowed = new Map(items.map(item => [item.url, item]))
-    const disk = account && folder ? imageCache(account, items) : undefined
     const requests = new Set<AbortController>()
     let disposed = false
-    const pending = new Map<string, Promise<string>>()
-    const loaded = new Map<string, string>()
+    const ready = account && folder && migrateFolder(account, new Set(items.map(item => encodeURIComponent(item.name))), () => !disposed)
+    const pending = new Map<string, Promise<Blob>>()
+    const loaded = new Map<string, { blob: Blob, src: string }>()
+
+    async function load(item: EmojiFolderItem, signal: AbortSignal) {
+        const { url } = item
+        if (!ready || !folder) return imageData(url, signal, login)
+        const identity = JSON.stringify([folder, login?.username, url, item.version])
+        const version = await versionFor(identity, !!login || folder.includes('?') || url.includes('?'))
+        await ready
+        signal.throwIfAborted()
+        if (!version) return imageData(url, signal, login)
+        const key: [string, string] = ['web:' + account, encodeURIComponent(item.name)]
+        const stored = await stickerDisk.read(key, version)
+        signal.throwIfAborted()
+        if (stored) return stored
+        const blob = await imageData(url, signal, login)
+        signal.throwIfAborted()
+        await stickerDisk.save(key, version, blob)
+        return blob
+    }
+
+    async function readBlob(url: string) {
+        const item = allowed.get(url)
+        if (!item || disposed) throw new Error('Invalid emoji entry')
+        const cached = loaded.get(url)
+        if (cached) return cached.blob
+        const current = pending.get(url)
+        if (current) return current
+        const controller = new AbortController()
+        requests.add(controller)
+        const timer = setTimeout(() => controller.abort(), 15000)
+        const task = load(item, controller.signal).then(blob => {
+            controller.signal.throwIfAborted()
+            loaded.set(url, { blob, src: URL.createObjectURL(blob) })
+            return blob
+        }).finally(() => {
+            clearTimeout(timer)
+            requests.delete(controller)
+            pending.delete(url)
+        })
+        pending.set(url, task)
+        return task
+    }
+
     return {
         remembered,
         login: () => login,
-        preview: (url: string) => loaded.get(url),
+        preview: (url: string) => loaded.get(url)?.src,
         async read(url: string) {
-            if (!allowed.has(url) || disposed) throw new Error('Invalid emoji entry')
-            const cached = loaded.get(url)
-            if (cached) return cached
-            const current = pending.get(url)
-            if (current) return current
-            const controller = new AbortController()
-            requests.add(controller)
-            const timer = setTimeout(() => controller.abort(), 15000)
-            const task = (async () => {
-                const item = allowed.get(url)!
-                if (!disk) return imageData(url, controller.signal, login)
-                // Do not put usernames, signed URLs or WebDAV credentials into cache keys.
-                const identity = JSON.stringify([folder, login?.username, url, item.version])
-                let version: string
-                if (globalThis.crypto?.subtle) {
-                    const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(identity))
-                    controller.signal.throwIfAborted()
-                    version = btoa(String.fromCharCode(...new Uint8Array(digest)))
-                } else {
-                    // Plain HTTP cannot use Web Crypto. Only persist public, unsigned paths.
-                    if (login || folder?.includes('?') || url.includes('?')) return imageData(url, controller.signal)
-                    version = encodeURIComponent(identity)
+            await readBlob(url)
+            if (disposed) throw new Error('Expired emoji session')
+            return loaded.get(url)!.src
+        },
+        async base64(url: string) {
+            const blob = await readBlob(url)
+            return new Promise<string>((resolve, reject) => {
+                const reader = new FileReader()
+                reader.onload = () => {
+                    if (disposed) reject(new Error('Expired emoji session'))
+                    else resolve(String(reader.result).split(',', 2)[1])
                 }
-                const name = encodeURIComponent(item.name)
-                const stored = disk.read(name, version)
-                if (stored) return stored
-                const data = await imageData(url, controller.signal, login)
-                controller.signal.throwIfAborted()
-                disk.write(name, version, data)
-                return data
-            })().then(data => {
-                controller.signal.throwIfAborted()
-                loaded.set(url, data)
-                return data
-            }).finally(() => {
-                clearTimeout(timer)
-                requests.delete(controller)
-                pending.delete(url)
+                reader.onerror = () => reject(reader.error)
+                reader.readAsDataURL(blob)
             })
-            pending.set(url, task)
-            return task
         },
         dispose() {
             disposed = true
             for (const request of requests) request.abort()
+            for (const { src } of loaded.values()) URL.revokeObjectURL(src)
             loaded.clear()
         },
     }

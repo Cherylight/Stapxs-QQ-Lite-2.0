@@ -1,3 +1,4 @@
+import { readRoaming, saveRoaming, stickerDisk } from '../function/utils/stickerCache.ts'
 import { defineStore } from 'pinia'
 import { computed, ref, shallowRef } from 'vue'
 import type { EmojiFolderItem, WebEmojiSession } from '../function/utils/webEmojiFolder'
@@ -8,6 +9,78 @@ export const STICKER_PAGE_SIZE = 48
 export class StickerImages {
     private images = new Map<string, HTMLImageElement>()
 
+    private scope?: string
+    private previews = new Map<string, string>()
+    private pending = new Map<string, Promise<string>>()
+    private requests = new Map<string, AbortController>()
+    private listed?: Set<string>
+    private blocked = new Set<string>()
+
+    constructor(scope?: string) {
+        this.scope = scope
+    }
+
+    preview(url: string) {
+        return this.previews.get(url) ?? url
+    }
+
+    async thumbnail(url: string) {
+        const scope = this.scope
+        if (!scope || (this.listed && !this.listed.has(url)) || !/^https?:\/\//i.test(url)) return url
+        const existing = this.previews.get(url) ?? this.pending.get(url)
+        if (existing) return existing
+        const controller = new AbortController()
+        const { signal } = controller
+        this.requests.set(url, controller)
+        const timer = setTimeout(() => controller.abort(), 15000)
+        const task = (async () => {
+            let blob = await stickerDisk.read([scope, url], '')
+            signal.throwIfAborted()
+            if (!blob) {
+                const origin = new URL(url).origin
+                if (this.blocked.has(origin)) return url
+                // A CDN may allow image tags but forbid JS reads. Keep native loading in that case.
+                const response = await fetch(url, { signal, credentials: 'omit', referrerPolicy: 'no-referrer' })
+                    .catch(() => { if (!signal.aborted) this.blocked.add(origin) })
+                if (!response?.ok) return url
+                blob = await response.blob()
+                if (!blob.size || !blob.type.startsWith('image/')) return url
+                signal.throwIfAborted()
+                await stickerDisk.save([scope, url], '', blob)
+            }
+            signal.throwIfAborted()
+            const src = URL.createObjectURL(blob)
+            this.previews.set(url, src)
+            return src
+        })().catch(() => url).finally(() => {
+            clearTimeout(timer)
+            this.pending.delete(url)
+            this.requests.delete(url)
+        })
+        this.pending.set(url, task)
+        return task
+    }
+
+    retain(urls: string[]) {
+        const keep = new Set(urls)
+        this.listed = keep
+        for (const [url, request] of this.requests) {
+            if (!keep.has(url)) request.abort()
+        }
+        for (const [url, src] of this.previews) {
+            if (keep.has(url)) continue
+            URL.revokeObjectURL(src)
+            this.previews.delete(url)
+        }
+        for (const url of this.images.keys()) {
+            if (!keep.has(url)) this.images.delete(url)
+        }
+    }
+
+    dispose() {
+        this.retain([])
+    }
+
     take(url: string) {
         const image = this.images.get(url)
         this.images.delete(url)
@@ -16,20 +89,9 @@ export class StickerImages {
 
     release(url: string, image: HTMLImageElement) {
         image.remove()
+        if (this.listed && !this.listed.has(url)) return
         if (image.complete && image.naturalWidth > 0) this.images.set(url, image)
     }
-}
-
-function readRoaming(key: string) {
-    try {
-        const urls = JSON.parse(localStorage.getItem(key) ?? 'null')
-        if (Array.isArray(urls) && urls.every(url => typeof url === 'string' && /^https?:\/\//i.test(url))) {
-            return urls as string[]
-        }
-    } catch {
-        // Private browsing and corrupt cache entries must not block the API request.
-    }
-    return undefined
 }
 
 export const useStickerStore = defineStore('sticker', () => {
@@ -59,31 +121,34 @@ export const useStickerStore = defineStore('sticker', () => {
 
     async function loadRoaming(fetchPage: (count: number) => Promise<string[]>, paged: boolean, scope?: string, refresh = false) {
         if (loading.value || (roamingComplete.value && !refresh)) return
-        const cache = roamingImages.value
-        const key = scope && 'ssqq:stickers:v1:' + scope
         const previous = stickerCache.value
-        const saved = !previous && key ? readRoaming(key) : undefined
-        if (saved) stickerCache.value = saved
-        // Revalidate the restored window before asking for the next cumulative page.
-        const count = previous && !refresh ? previous.length + STICKER_PAGE_SIZE
-            : Math.max(STICKER_PAGE_SIZE, Math.ceil((stickerCache.value?.length ?? 0) / STICKER_PAGE_SIZE) * STICKER_PAGE_SIZE)
+        if (!previous && scope) {
+            roamingImages.value.dispose()
+            roamingImages.value = new StickerImages(scope)
+        }
+        const cache = roamingImages.value
         loading.value = true
         try {
+            if (!previous && scope) {
+                const saved = await readRoaming(scope)
+                if (cache !== roamingImages.value) return
+                if (saved) {
+                    cache.retain(saved)
+                    stickerCache.value = saved
+                }
+            }
+            // Revalidate the same cumulative window when restoring or refreshing.
+            const pages = Math.ceil((stickerCache.value?.length ?? 0) / STICKER_PAGE_SIZE)
+            const count = previous && !refresh ? previous.length + STICKER_PAGE_SIZE : Math.max(1, pages) * STICKER_PAGE_SIZE
             const urls = await fetchPage(count)
             // 手动刷新或切换账号后，丢弃之前发出的请求。
             if (cache !== roamingImages.value) return
             const current = stickerCache.value
             if (current?.length !== urls.length || urls.some((url, i) => current[i] !== url)) {
+                cache.retain(urls)
                 stickerCache.value = urls
-                if (key) {
-                    try {
-                        const value = JSON.stringify(urls)
-                        if (value.length <= 512 * 1024) localStorage.setItem(key, value)
-                        else localStorage.removeItem(key)
-                    } catch {
-                        // Keep the in-memory list on quota errors.
-                    }
-                }
+                if (scope) await saveRoaming(scope, urls)
+                if (cache !== roamingImages.value) return
             }
             roamingComplete.value = !paged || urls.length < count
         } finally {
@@ -95,6 +160,7 @@ export const useStickerStore = defineStore('sticker', () => {
         loading.value = false
         stickerCache.value = undefined
         roamingComplete.value = false
+        roamingImages.value.dispose()
         roamingImages.value = new StickerImages()
     }
 

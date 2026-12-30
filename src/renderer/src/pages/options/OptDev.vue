@@ -284,6 +284,8 @@
 </template>
 
 <script setup lang="ts">
+    import { useStickerStore } from '@renderer/state/sticker'
+    import { resetStickerCache } from '@renderer/function/utils/stickerCache'
     import app from '@renderer/main'
     import { i18n } from '@renderer/main'
     import { APP_VERSION } from '@renderer/function/utils/appVersion'
@@ -632,7 +634,11 @@
             button: [
                 {
                     text: $t('确定'),
-                    fun: () => {
+                    fun: async () => {
+                        const stickers = useStickerStore()
+                        stickers.clearRoaming()
+                        stickers.setFolder()
+                        await resetStickerCache()
                         localStorage.clear()
                         document.cookie.split(';').forEach((c) => {
                             document.cookie = c.replace(/^ +/, '')

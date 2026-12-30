@@ -72,7 +72,7 @@
                         </div>
                         <div class="face">
                             <StickerThumb v-for="url in recentCustomFacesList" :key="url"
-                                v-tooltip="customFaceTooltip(url)"
+                                v-tooltip="() => customFaceTooltip(stickerStore.roamingImages.preview(url))"
                                 :images="stickerStore.roamingImages" :url="url"
                                 :alt="'[' + $t('动画表情') + ']'"
                                 @click="addImgFace(url)" />
@@ -92,7 +92,7 @@
                         </div>
                         <template v-else-if="stickerStore.stickerCache && stickerStore.stickerCache.length > 0">
                             <StickerThumb v-for="url in stickerStore.stickerCache" :key="url"
-                                v-tooltip="customFaceTooltip(url)"
+                                v-tooltip="() => customFaceTooltip(stickerStore.roamingImages.preview(url))"
                                 :images="stickerStore.roamingImages" :url="url"
                                 :alt="'[' + $t('动画表情') + ']'"
                                 @click="addImgFace(url)" />
@@ -462,7 +462,7 @@ function toggleWebFolderEditor() {
 function clearWebFolder() {
     cancelWebEmojiDownload()
     forgetWebEmojiLogin(String(authStore.loginInfo.uin))
-    clearWebEmojiCache(String(authStore.loginInfo.uin))
+    void clearWebEmojiCache(String(authStore.loginInfo.uin))
     resetWebLogin()
     Option.save('web_emoji_folder', null)
     webFolderInput.value = ''
@@ -559,8 +559,7 @@ async function addLocalEmoji(emoji: EmojiFolderItem) {
         if (request) {
             const session = stickerStore.webSession
             if (!session) return
-            const dataUrl = await session.read(emoji.url)
-            base64String = dataUrl.slice(dataUrl.indexOf(',') + 1)
+            base64String = await session.base64(emoji.url)
             if (webEmojiRequest.value !== request) return
             request.signal.throwIfAborted()
         } else {

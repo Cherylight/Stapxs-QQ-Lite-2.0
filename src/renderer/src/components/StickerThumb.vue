@@ -21,27 +21,28 @@ onMounted(() => {
         const session = props.session
         const slot = slotEl.value!
         slot.appendChild(image)
-        let observer: IntersectionObserver | undefined
+        function load() {
+            // WebDAV credentials stay in the authenticated session, never on the img.
+            const request = session ? session.read(url) : images.thumbnail(url)
+            request.then(data => {
+                if (image.parentElement === slot) image.src = data
+            }).catch(error => {
+                if (image.parentElement === slot) emit('imageError', error)
+            })
+        }
+        const observer = typeof IntersectionObserver === 'undefined' ? undefined : new IntersectionObserver(entries => {
+            if (!entries.some(entry => entry.isIntersecting)) return
+            observer?.disconnect()
+            load()
+        })
         onCleanup(() => {
             observer?.disconnect()
             images.release(url, image)
         })
         if (image.hasAttribute('src')) return
-        if (!session) {
-            image.src = url
-            return
-        }
-        // 不能让 img 直接访问需要 HTTP 认证的地址。
-        observer = new IntersectionObserver(entries => {
-            if (!entries.some(entry => entry.isIntersecting)) return
-            observer?.disconnect()
-            session.read(url).then(data => {
-                if (image.parentElement === slot) image.src = data
-            }).catch(error => {
-                if (image.parentElement === slot) emit('imageError', error)
-            })
-        })
-        observer.observe(slot)
+        if (!session && !/^https?:\/\//i.test(url)) image.src = url
+        else if (observer) observer.observe(slot)
+        else load()
     }, { immediate: true })
 })
 </script>
