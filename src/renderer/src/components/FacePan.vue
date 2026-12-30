@@ -72,7 +72,7 @@
                         </div>
                         <div class="face">
                             <StickerThumb v-for="url in recentCustomFacesList" :key="url"
-                                v-tooltip="() => customFaceTooltip(stickerStore.roamingImages.preview(url))"
+                                v-tooltip.hold="() => customFaceTooltip(stickerStore.roamingImages.preview(url))"
                                 :images="stickerStore.roamingImages" :url="url"
                                 :alt="'[' + $t('动画表情') + ']'"
                                 @click="addImgFace(url)" />
@@ -92,7 +92,7 @@
                         </div>
                         <template v-else-if="stickerStore.stickerCache && stickerStore.stickerCache.length > 0">
                             <StickerThumb v-for="url in stickerStore.stickerCache" :key="url"
-                                v-tooltip="() => customFaceTooltip(stickerStore.roamingImages.preview(url))"
+                                v-tooltip.hold="() => customFaceTooltip(stickerStore.roamingImages.preview(url))"
                                 :images="stickerStore.roamingImages" :url="url"
                                 :alt="'[' + $t('动画表情') + ']'"
                                 @click="addImgFace(url)" />
@@ -108,7 +108,7 @@
                         </div>
                         <div class="face">
                             <StickerThumb v-for="emoji in recentLocalFacesList" :key="emoji.path"
-                                v-tooltip="() => customFaceTooltip(isWeb ? stickerStore.webSession?.preview(emoji.url) ?? '' : emoji.url)"
+                                v-tooltip.hold="() => customFaceTooltip(isWeb ? stickerStore.webSession?.preview(emoji.url) ?? '' : emoji.url)"
                                 :session="stickerStore.webSession" @image-error="webImageError"
                                 :images="stickerStore.localImages" :url="emoji.url"
                                 :alt="isWeb ? emoji.name : '[' + $t('动画表情') + ']'"
@@ -208,7 +208,7 @@
                         </div>
                         <template v-else>
                             <StickerThumb v-for="emoji in stickerStore.visibleLocalEmojis" :key="emoji.path"
-                                v-tooltip="() => customFaceTooltip(isWeb ? stickerStore.webSession?.preview(emoji.url) ?? '' : emoji.url)"
+                                v-tooltip.hold="() => customFaceTooltip(isWeb ? stickerStore.webSession?.preview(emoji.url) ?? '' : emoji.url)"
                                 :session="stickerStore.webSession" @image-error="webImageError"
                                 :images="stickerStore.localImages" :url="emoji.url"
                                 :alt="isWeb ? emoji.name : '[' + $t('动画表情') + ']'"
