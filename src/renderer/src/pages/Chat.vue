@@ -88,6 +88,9 @@
                 <NoticeBody v-if="uiStore.nowGetHistory && list.length > 0"
                     :data="{ sub_type: 'time', time: list[0].time }" />
                 <TransitionGroup ref="msgListGroup"
+                    :appear="!settingsStore.sysConfig.opt_fast_animation && list.length > 0"
+                    appear-from-class="msglist-appear-from"
+                    appear-active-class="msglist-appear-active"
                     :key="chat.show.type + ':' + chat.show.id"
                     :name="settingsStore.sysConfig.opt_fast_animation || suppressListMoveAnimation ? '' : 'msglist'"
                     tag="div">
@@ -3375,6 +3378,16 @@ function exitWin() {
 
 <style scoped>
     /* 消息动画 */
+    @media (prefers-reduced-motion: no-preference) {
+        .msglist-appear-from {
+            opacity: 0;
+        }
+
+        .msglist-appear-active {
+            transition: opacity 160ms ease-out;
+        }
+    }
+
     .msglist-move {
         transition: all 0.3s;
     }
