@@ -1,8 +1,10 @@
 import { ChatInfoElem, MergeStackData } from '@renderer/function/elements/information'
 import { defineStore } from 'pinia'
-import { nextTick, ref, shallowReactive } from 'vue'
+import { nextTick, ref, shallowReactive, watch } from 'vue'
 import { createReactionCache, type Reaction } from '@renderer/function/utils/reactions'
 import { createPokeCache, type PagePoke } from '@renderer/function/utils/pokeUtil'
+import { createRecentChats } from '@renderer/function/utils/recentChats'
+import { HISTORY_PAGE_SIZE } from '@renderer/function/utils/emptyHistory'
 
 export const useChatStore = defineStore('chat', () => {
     const chatInfo = ref<ChatInfoElem>({
@@ -43,12 +45,18 @@ export const useChatStore = defineStore('chat', () => {
     }
 
     const messageList = ref<any[]>([])
+    const recent = createRecentChats(HISTORY_PAGE_SIZE)
+    watch(() => [chatInfo.value.show.type, chatInfo.value.show.id] as const, () => {
+        recent.leave(messageList.value)
+    }, { flush: 'sync' })
+
     const mergeMsgStack = ref<MergeStackData[]>([])
     const mergeMessageList = ref<any[] | undefined>(undefined)
     const mergeMessageImgList = ref<any[] | undefined>(undefined)
 
     return {
         chatInfo,
+        recent,
         getReactions: reactions.get,
         hasReactions: reactions.has,
         restoreReactions: reactions.restore,

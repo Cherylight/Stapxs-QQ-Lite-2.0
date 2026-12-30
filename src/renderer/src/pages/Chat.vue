@@ -88,6 +88,7 @@
                 <NoticeBody v-if="uiStore.nowGetHistory && list.length > 0"
                     :data="{ sub_type: 'time', time: list[0].time }" />
                 <TransitionGroup ref="msgListGroup"
+                    :key="chat.show.type + ':' + chat.show.id"
                     :name="settingsStore.sysConfig.opt_fast_animation || suppressListMoveAnimation ? '' : 'msglist'"
                     tag="div">
                     <template v-for="(msgIndex, index) in displayList">
@@ -1031,9 +1032,9 @@ onMounted(() => {
     })
 
     updateList(displayedIds(), [])
-    watch(displayedIds,
-        (newIds, oldIds = []) => {
-            updateList(newIds, oldIds)
+    watch([displayedIds, () => chat.show.type + ':' + chat.show.id],
+        ([newIds, session], [oldIds, previous]) => {
+            updateList(newIds, session === previous ? oldIds : [])
         },
     )
     watch(() => chat.info.jin_info.list.length, () => {
@@ -1126,10 +1127,22 @@ function updateChatPadding() {
         .filter((child): child is HTMLElement =>
             child instanceof HTMLElement && child.offsetHeight > 0,
         )
-    const contentTop = contentBlocks.length > 0? contentBlocks.reduce(
-            (top, child) => Math.min(top, child.getBoundingClientRect().top),
-            Number.POSITIVE_INFINITY,
-        ): morePan.getBoundingClientRect().top
+    // Collapse the input gap continuously with the toolbar, including
+    // the last frame when the clipped row no longer contributes height.
+    const inputRow = morePan.children[1]
+    let contentTop = morePan.getBoundingClientRect().bottom
+    for (const child of contentBlocks) {
+        const rect = child.getBoundingClientRect()
+        let top = rect.top
+        if (child.classList.contains('more-detail') && inputRow && child.firstElementChild) {
+            const gap = Number.parseFloat(getComputedStyle(inputRow).paddingTop) || 0
+            const rowHeight = child.firstElementChild.getBoundingClientRect().height
+            const height = Number.parseFloat(getComputedStyle(child).height)
+            if (rowHeight) top += gap * (1 - Math.min(1, height / rowHeight))
+        }
+        contentTop = Math.min(contentTop, top)
+    }
+    if (!contentBlocks.length) contentTop = morePan.getBoundingClientRect().top
     const chatBottom = chatPan.getBoundingClientRect().bottom
     padding.style.height = Math.max(0, chatBottom - contentTop) + 'px'
     scrollAnchor.reconcile()
@@ -1158,9 +1171,7 @@ function setupChatPaddingObserver() {
         scheduleChatPaddingUpdate()
         return
     }
-    sendMoreResizeObserver = new ResizeObserver(() => {
-        scheduleChatPaddingUpdate()
-    })
+    sendMoreResizeObserver = new ResizeObserver(updateChatPadding)
     sendMoreResizeObserver.observe(morePan)
     scheduleChatPaddingUpdate()
 }

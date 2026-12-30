@@ -1902,7 +1902,8 @@ function applySavedMessages(
         return true
     }
     const mixed = settings.enable_local_history && settings.mixed_load_messages !== false
-    const messages = isAppend || mixed ? mergeMessagesByIdAndTime(chatStore.messageList, list) : list
+    const messages = isAppend || mixed ? mergeMessagesByIdAndTime(chatStore.messageList, list)
+        : preserveTrailingLiveMessages(chatStore.messageList, list)
     // A stale local prefill must not widen the latest network window.
     const trim = !isAppend && mixed && normalHistoryCount(messages) > HISTORY_PAGE_SIZE
     replaceMessageListInPlace(trim ? selectHistoryWindow(messages, HISTORY_PAGE_SIZE) : messages)
@@ -2406,11 +2407,14 @@ function revokeMsg(_: string, msg: any) {
     const isCurrentChat = String(chatId) === String(chatStore.chatInfo.show.id) &&
         isGroupRecall === (chatStore.chatInfo.show.type === 'group')
 
-    // 寻找消息（仅在当前会话中查找）
+    // 同步更新当前会话或最近离开的会话
     let msgGet = null as { [key: string]: any } | null
     let msgIndex = -1
-    if (isCurrentChat) {
-        for (const [index, item] of chatStore.messageList.entries()) {
+    const rows = isCurrentChat ? chatStore.messageList : chatStore.recent.background(selfId, {
+        type: isGroupRecall ? 'group' : 'user', id: chatId,
+    })
+    if (rows) {
+        for (const [index, item] of rows.entries()) {
             if (String(item.message_id) === String(msgId)) {
                 msgGet = item
                 msgIndex = index
@@ -2425,8 +2429,8 @@ function revokeMsg(_: string, msg: any) {
 
     if (shouldIntercept) {
         const preserved = antiRecallCache.captureRecall(selfId, msg, msgGet)
-        if (isCurrentChat && msgGet && msgGet.post_type !== 'notice' && Array.isArray(msgGet.message) && msgGet.message.length > 0) {
-            chatStore.messageList.splice(msgIndex, 1, preserved ?? markMessageRevoked(msgGet, msg))
+        if (rows && msgGet && msgGet.post_type !== 'notice' && Array.isArray(msgGet.message) && msgGet.message.length > 0) {
+            rows.splice(msgIndex, 1, preserved ?? markMessageRevoked(msgGet, msg))
             return
         }
         if (preserved) {
@@ -2466,7 +2470,7 @@ function revokeMsg(_: string, msg: any) {
         delete msg[key]
         if (msgGet[key] !== undefined) msg[key] = msgGet[key]
     }
-    chatStore.messageList.splice(msgIndex, 1, msg)
+    rows?.splice(msgIndex, 1, msg)
 }
 
 let qed_try_times = 0
@@ -2498,7 +2502,9 @@ function newMsg(_: string, data: any, skipPendingSelfStash = false) {
 
         // 预发送消息填充 ============================================
         // 列表内对应的 fake_msg（仅限当前会话，严格按 message_id 精确匹配；未分配服务端 ID 前暂存等待 sendMsgBack）
-        const isCurrentChat = id == showId || info.target_id == showId
+        const peer = info.group_id == null && sender == loginId ? info.target_id ?? id : id
+        const incomingChat = { type: info.group_id == null ? 'user' : 'group', id: peer }
+        const isCurrentChat = peer == showId && incomingChat.type === chatStore.chatInfo.show.type
         if (isCurrentChat && String(sender) === String(loginId) && info.message_id != null) {
             const fakeMsg = findPendingFakeMessage(chatStore.messageList, sender, loginId, info.message_id)
             if (fakeMsg != null) {
@@ -2535,14 +2541,20 @@ function newMsg(_: string, data: any, skipPendingSelfStash = false) {
             // 保存到本地历史
             saveMessagesWithSideEffects(authStore.loginInfo.uin, list)
             data = list[0]
+            if (!isCurrentChat) {
+                chatStore.recent.append(loginId, incomingChat, data, compareMessageOrder)
+            }
         }
 
         // 显示消息 ============================================
-        if (id === showId || info.target_id == showId) {
+        if (isCurrentChat) {
             // 如果有正在输入的提示，清除它
             chatStore.chatInfo.show.appendInfo = undefined
             // 保存消息
-            saveMsg(buildMsgList([data]), 'bottom')
+            const view = chatStore.chatInfo
+            saveMsg(buildMsgList([data]), 'bottom', () =>
+                chatStore.chatInfo === view && view.show.id == showId,
+            )
             // 抽个签
             const num = randomNum(0, 10000)
             if (num >= 400 && num <= 500) {
@@ -2776,6 +2788,7 @@ export function resetRimtime(resetAll = false) {
                 jin_info: { list: [] as { [key: string]: any }[], pages: 0 },
             },
         })
+        chatStore.recent.clear()
         chatStore.messageList = []
         // Reset connection store
         const connectionStore = useConnectionStore()
