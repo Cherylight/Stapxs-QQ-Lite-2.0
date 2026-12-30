@@ -20,6 +20,18 @@ export class StickerImages {
     }
 }
 
+function readRoaming(key: string) {
+    try {
+        const urls = JSON.parse(localStorage.getItem(key) ?? 'null')
+        if (Array.isArray(urls) && urls.every(url => typeof url === 'string' && /^https?:\/\//i.test(url))) {
+            return urls as string[]
+        }
+    } catch {
+        // Private browsing and corrupt cache entries must not block the API request.
+    }
+    return undefined
+}
+
 export const useStickerStore = defineStore('sticker', () => {
     const stickerCache = shallowRef<string[]>()
     const roamingImages = shallowRef(new StickerImages())
@@ -45,16 +57,34 @@ export const useStickerStore = defineStore('sticker', () => {
         localImages.value = new StickerImages()
     }
 
-    async function loadRoaming(fetchPage: (count: number) => Promise<string[]>, paged: boolean) {
-        if (loading.value || roamingComplete.value) return
+    async function loadRoaming(fetchPage: (count: number) => Promise<string[]>, paged: boolean, scope?: string, refresh = false) {
+        if (loading.value || (roamingComplete.value && !refresh)) return
         const cache = roamingImages.value
-        const count = (stickerCache.value?.length ?? 0) + STICKER_PAGE_SIZE
+        const key = scope && 'ssqq:stickers:v1:' + scope
+        const previous = stickerCache.value
+        const saved = !previous && key ? readRoaming(key) : undefined
+        if (saved) stickerCache.value = saved
+        // Revalidate the restored window before asking for the next cumulative page.
+        const count = previous && !refresh ? previous.length + STICKER_PAGE_SIZE
+            : Math.max(STICKER_PAGE_SIZE, Math.ceil((stickerCache.value?.length ?? 0) / STICKER_PAGE_SIZE) * STICKER_PAGE_SIZE)
         loading.value = true
         try {
             const urls = await fetchPage(count)
             // 手动刷新或切换账号后，丢弃之前发出的请求。
             if (cache !== roamingImages.value) return
-            stickerCache.value = urls
+            const current = stickerCache.value
+            if (current?.length !== urls.length || urls.some((url, i) => current[i] !== url)) {
+                stickerCache.value = urls
+                if (key) {
+                    try {
+                        const value = JSON.stringify(urls)
+                        if (value.length <= 512 * 1024) localStorage.setItem(key, value)
+                        else localStorage.removeItem(key)
+                    } catch {
+                        // Keep the in-memory list on quota errors.
+                    }
+                }
+            }
             roamingComplete.value = !paged || urls.length < count
         } finally {
             if (cache === roamingImages.value) loading.value = false

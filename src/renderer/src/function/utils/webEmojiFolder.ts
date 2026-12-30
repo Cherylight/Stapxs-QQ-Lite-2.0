@@ -2,10 +2,11 @@ export interface EmojiFolderItem {
     name: string
     path: string
     url: string
+    version?: string
 }
 
 const davNamespace = 'DAV:'
-const davProperties = '<d:propfind xmlns:d="DAV:"><d:prop><d:resourcetype/></d:prop></d:propfind>'
+const davProperties = '<d:propfind xmlns:d="DAV:"><d:prop><d:resourcetype/><d:getetag/><d:getlastmodified/><d:getcontentlength/></d:prop></d:propfind>'
 const imageName = /^[^/\\]+\.(?:jpe?g|png|gif|webp|bmp|svg)$/i
 
 export function parseWebEmojiFolder(input: string): URL | undefined {
@@ -77,7 +78,7 @@ export async function listWebEmojis(folder: URL, signal: AbortSignal, login?: We
     // Keep the directory HTML inert while extracting its links.
     const template = document.createElement('template')
     template.innerHTML = await index.text()
-    const links = Array.from(template.content.querySelectorAll('a[href]'), link => link.getAttribute('href') ?? '')
+    const links = Array.from(template.content.querySelectorAll('a[href]'), link => ({ href: link.getAttribute('href') ?? '' }))
     return collectImages(links, responseFolder(index, folder))
 }
 
@@ -89,30 +90,34 @@ function responseFolder(response: Response, requested: URL): URL {
     return folder
 }
 
-function davLinks(xml: string): string[] {
+type DirectoryLink = { href: string, version?: string }
+
+function davLinks(xml: string): DirectoryLink[] {
     const { documentElement: root } = new DOMParser().parseFromString(xml, 'application/xml')
     if (root.namespaceURI !== davNamespace || root.localName !== 'multistatus') {
         throw new Error('Invalid WebDAV directory response')
     }
 
-    const links: string[] = []
-    for (const entry of root.getElementsByTagNameNS(davNamespace, 'response')) {
+    const links: DirectoryLink[] = []
+    for (const entry of Array.from(root.getElementsByTagNameNS(davNamespace, 'response'))) {
         if (entry.getElementsByTagNameNS(davNamespace, 'collection').length) continue
         const statuses = Array.from(entry.getElementsByTagNameNS(davNamespace, 'status'))
         if (statuses.length && !statuses.some(status => /\s2\d{2}(?:\s|$)/.test(status.textContent ?? ''))) continue
 
         const href = entry.getElementsByTagNameNS(davNamespace, 'href')[0]?.textContent?.trim()
-        if (href) links.push(href)
+        if (!href) continue
+        const value = (tag: string) => entry.getElementsByTagNameNS(davNamespace, tag)[0]?.textContent?.trim()
+        links.push({ href, version: JSON.stringify([value('getetag'), value('getlastmodified'), value('getcontentlength')]) })
     }
     return links
 }
 
-function collectImages(links: string[], folder: URL): EmojiFolderItem[] {
+function collectImages(links: DirectoryLink[], folder: URL): EmojiFolderItem[] {
     const images = new Map<string, EmojiFolderItem>()
     const folderPath = decodeURIComponent(folder.pathname)
-    for (const link of links) {
+    for (const { href, version } of links) {
         try {
-            const image = new URL(link, folder)
+            const image = new URL(href, folder)
             if (image.origin !== folder.origin || image.username || image.password) continue
 
             const imagePath = decodeURIComponent(image.pathname)
@@ -121,7 +126,7 @@ function collectImages(links: string[], folder: URL): EmojiFolderItem[] {
             if (!imageName.test(name)) continue
 
             image.hash = ''
-            images.set(image.href, { name, path: image.href, url: image.href })
+            images.set(image.href, { name, path: image.href, url: image.href, version })
         } catch {
             // Skip malformed links and filenames.
         }
@@ -130,7 +135,7 @@ function collectImages(links: string[], folder: URL): EmojiFolderItem[] {
 }
 
 async function imageData(url: string, signal: AbortSignal, login?: WebEmojiLogin): Promise<string> {
-    const response = await fetch(url, { ...requestOptions(login), signal })
+    const response = await fetch(url, { ...requestOptions(login), signal, cache: 'no-cache' })
     checkAuth(response)
     if (!response.ok) throw new Error('Could not download the emoji image')
 
@@ -148,9 +153,74 @@ async function imageData(url: string, signal: AbortSignal, login?: WebEmojiLogin
     })
 }
 
+const imagePrefix = 'ssqq:web-sticker:v1:'
+const imageBudget = 2 * 1024 * 1024
+
+// Key suffixes carry the data length so a directory refresh need not read every image.
+function imageCache(account: string, items: EmojiFolderItem[]) {
+    const prefix = imagePrefix + account + ':'
+    const names = new Set(items.map(item => encodeURIComponent(item.name)))
+    const keys = new Map<string, string>()
+    try {
+        const storage = localStorage
+        let used = 0
+        for (let i = storage.length - 1; i >= 0; i--) {
+            const key = storage.key(i)
+            if (!key?.startsWith(imagePrefix)) continue
+            const name = key.slice(prefix.length, key.lastIndexOf(':'))
+            if (key.startsWith(prefix)) {
+                if (!names.has(name)) {
+                    storage.removeItem(key)
+                    continue
+                }
+                keys.set(name, key)
+            }
+            used += Number(key.slice(key.lastIndexOf(':') + 1)) || 0
+        }
+        return {
+            read(name: string, version: string) {
+                try {
+                    const key = keys.get(name)
+                    const value = key && storage.getItem(key)
+                    if (!value?.startsWith(version + ':') || value.length !== Number(key?.split(':').pop())) return undefined
+                    const data = value.slice(version.length + 1)
+                    if (/^data:(?:image\/[\w.+-]+|application\/octet-stream);base64,/i.test(data)) return data
+                } catch { /* Storage is optional. */ }
+                return undefined
+            },
+            write(name: string, version: string, data: string) {
+                try {
+                    const value = version + ':' + data
+                    const previous = keys.get(name)
+                    if (previous) {
+                        storage.removeItem(previous)
+                        keys.delete(name)
+                        used -= Number(previous.split(':').pop())
+                    }
+                    if (used + value.length > imageBudget) return
+                    const key = prefix + name + ':' + value.length
+                    storage.setItem(key, value)
+                    keys.set(name, key)
+                    used += value.length
+                } catch { /* Fall back to the session cache on quota errors. */ }
+            },
+        }
+    } catch {
+        return undefined
+    }
+}
+
+export function clearWebEmojiCache(account: string) {
+    imageCache(account, [])
+}
+
 // 仅为该目录返回的文件授权。缩略图、预览与发送共用同一份图片数据。
-export function webEmojiSession(items: EmojiFolderItem[], login?: WebEmojiLogin, remembered = false) {
-    const allowed = new Set(items.map(item => item.url))
+export function webEmojiSession(
+    items: EmojiFolderItem[], login?: WebEmojiLogin, remembered = false,
+    account?: string, folder?: string,
+) {
+    const allowed = new Map(items.map(item => [item.url, item]))
+    const disk = account && folder ? imageCache(account, items) : undefined
     const requests = new Set<AbortController>()
     let disposed = false
     const pending = new Map<string, Promise<string>>()
@@ -168,7 +238,29 @@ export function webEmojiSession(items: EmojiFolderItem[], login?: WebEmojiLogin,
             const controller = new AbortController()
             requests.add(controller)
             const timer = setTimeout(() => controller.abort(), 15000)
-            const task = imageData(url, controller.signal, login).then(data => {
+            const task = (async () => {
+                const item = allowed.get(url)!
+                if (!disk) return imageData(url, controller.signal, login)
+                // Do not put usernames, signed URLs or WebDAV credentials into cache keys.
+                const identity = JSON.stringify([folder, login?.username, url, item.version])
+                let version: string
+                if (globalThis.crypto?.subtle) {
+                    const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(identity))
+                    controller.signal.throwIfAborted()
+                    version = btoa(String.fromCharCode(...new Uint8Array(digest)))
+                } else {
+                    // Plain HTTP cannot use Web Crypto. Only persist public, unsigned paths.
+                    if (login || folder?.includes('?') || url.includes('?')) return imageData(url, controller.signal)
+                    version = encodeURIComponent(identity)
+                }
+                const name = encodeURIComponent(item.name)
+                const stored = disk.read(name, version)
+                if (stored) return stored
+                const data = await imageData(url, controller.signal, login)
+                controller.signal.throwIfAborted()
+                disk.write(name, version, data)
+                return data
+            })().then(data => {
                 controller.signal.throwIfAborted()
                 loaded.set(url, data)
                 return data

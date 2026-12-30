@@ -243,7 +243,7 @@ import CustomFaceTooltip from './tooltip/CustomFaceTooltip.vue'
 import { useRecentEmoji } from '@renderer/state/recentEmoji'
 import { vTooltip } from '@renderer/function/utils/appUtil'
 import {
-    listWebEmojis, parseWebEmojiFolder, webEmojiSession, WebEmojiAuthError, type EmojiFolderItem,
+    clearWebEmojiCache, listWebEmojis, parseWebEmojiFolder, webEmojiSession, WebEmojiAuthError, type EmojiFolderItem,
 } from '@renderer/function/utils/webEmojiFolder'
 import {
     forgetWebEmojiLogin, saveWebEmojiLogin, savedWebEmojiLogin,
@@ -338,20 +338,22 @@ function addBaseFace(id: number) {
 
 //#region == 漫游表情相关函数 ===========
 function reloadRoamingStamp() {
-    stickerStore.clearRoaming()
-    void requestStickers()
+    void requestStickers(true)
 }
 
-async function requestStickers() {
+async function requestStickers(refresh = false) {
     const api = authStore.jsonMap?.roaming_stamp
     if (!api) return
     const paged = api.pagerType === 'full'
+    const scope = authStore.loginInfo.uin
+        ? JSON.stringify([authStore.loginInfo.uin, authStore.jsonMap.name, api.name])
+        : undefined
     try {
         await stickerStore.loadRoaming(async count => {
             const { data } = await Connector.callRawApi(api.name, paged ? { count } : {})
             if (!Array.isArray(data)) throw new Error('Invalid sticker list')
             return api.reverse ? data.reverse() : data
-        }, paged)
+        }, paged, scope, refresh)
     } catch {
         popInfo.add(PopType.ERR, app.config.globalProperties.$t('加载失败'))
     }
@@ -460,6 +462,7 @@ function toggleWebFolderEditor() {
 function clearWebFolder() {
     cancelWebEmojiDownload()
     forgetWebEmojiLogin(String(authStore.loginInfo.uin))
+    clearWebEmojiCache(String(authStore.loginInfo.uin))
     resetWebLogin()
     Option.save('web_emoji_folder', null)
     webFolderInput.value = ''
@@ -518,7 +521,12 @@ async function loadWebFolder(address: string, save = false) {
             }
             if (cache !== stickerStore.localImages) return
         }
-        stickerStore.setFolder(folder.href, images, webEmojiSession(images, login, remembered))
+        if (!save && session && images.length === stickerStore.localEmojis.length &&
+            images.every((item, index) => {
+                const old = stickerStore.localEmojis[index]
+                return item.url === old.url && item.version === old.version
+            })) return
+        stickerStore.setFolder(folder.href, images, webEmojiSession(images, login, remembered, account, folder.href))
     } catch (error) {
         if (webFolderRequest.value === request && cache === stickerStore.localImages) {
             if (!webFolderEditing.value) toggleWebFolderEditor()
