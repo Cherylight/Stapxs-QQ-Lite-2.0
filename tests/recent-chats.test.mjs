@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
+import { preserveTrailingLiveMessages } from '../src/renderer/src/function/utils/chatScrollAnchor.ts'
+import { getStableMessageKey, hasConfirmedOptimisticMessage } from '../src/renderer/src/function/utils/imageTransition.ts'
 import { createRecentChats } from '../src/renderer/src/function/utils/recentChats.ts'
 
 const a = { type: 'group', id: 1 }
@@ -38,4 +40,28 @@ test('only visits affect recency, with distinct group, private and temporary ses
     cache.leave([row(5)])
     assert.deepEqual(cache.open(7, b), [])
     assert.deepEqual(cache.open(7, c), [])
+})
+
+test('A → B → A keeps sent bubble keys when the server refreshes cached rows', () => {
+    const cache = createRecentChats(20)
+    cache.open(7, a)
+    cache.leave([
+        { ...row(1), fake_message_id: 'uuid-a', message: ['cached'] },
+        { ...row(2), fake_message_id: 'uuid-b', message: ['cached'] },
+        { ...row(3), fake_message_id: 'pending', fake_msg: true },
+    ])
+    cache.open(7, b)
+    cache.leave([{ ...row(1), fake_message_id: 'other-chat' }])
+    const restored = cache.open(7, a)
+    const history = [
+        { ...row('1'), message: ['server'] },
+        { ...row(2), message: ['server'] },
+    ]
+    const refreshed = preserveTrailingLiveMessages([...restored, row(4)], history)
+    assert.deepEqual(refreshed.map(getStableMessageKey), ['uuid-a', 'uuid-b', '4'])
+    assert.deepEqual(refreshed[0].message, ['server'])
+    assert.equal(hasConfirmedOptimisticMessage(refreshed, 1), true)
+    assert.equal(history[0].fake_message_id, undefined)
+    assert.deepEqual(preserveTrailingLiveMessages(refreshed, history).map(getStableMessageKey),
+        ['uuid-a', 'uuid-b', '4'])
 })
