@@ -6,7 +6,9 @@
 -->
 
 <template>
-    <div class="ss-card face-pan">
+    <div class="ss-card face-pan"
+        @pointerdown="pressFace" @pointermove="moveFace"
+        @pointerup="releaseFace" @pointercancel="releaseFace" @pointerleave="releaseFace">
         <BcTab v-if="opened" @selected="loadFolderOnSelect">
             <div icon="fa-solid fa-face-laugh-squint">
                 <div class="system-face-bar">
@@ -298,10 +300,38 @@ const emit = defineEmits<{
     sendMsg: [echo?: string]
 }>()
 
+// 触屏的 :active 可能直到松手才生效。按下时直接标记格子，不阻止面板滚动。
+let pressedFace: { cell: HTMLElement, id: number, x: number, y: number } | undefined
+
+function pressFace(event: PointerEvent) {
+    if (event.pointerType !== 'touch' || !event.isPrimary) return
+    clearFacePress()
+    const cell = (event.target as Element).closest<HTMLElement>('.face > span, .face > div')
+    if (!cell) return
+    pressedFace = { cell, id: event.pointerId, x: event.clientX, y: event.clientY }
+    cell.setAttribute('data-pressed', '')
+}
+
+function moveFace(event: PointerEvent) {
+    if (!pressedFace || pressedFace.id !== event.pointerId) return
+    if (Math.abs(event.clientX - pressedFace.x) > 10 || Math.abs(event.clientY - pressedFace.y) > 10) {
+        clearFacePress()
+    }
+}
+
+function releaseFace(event: PointerEvent) {
+    if (pressedFace?.id === event.pointerId) clearFacePress()
+}
+
+function clearFacePress() {
+    pressedFace?.cell.removeAttribute('data-pressed')
+    pressedFace = undefined
+}
+
 // 首次展开才创建面板；关闭只隐藏，跨会话复用页面缓存。
 const opened = ref(false)
 watch(() => props.active, active => {
-    if (!active) return
+    if (!active) return clearFacePress()
     opened.value = true
     if (!stickerStore.stickerCache) {
         void requestStickers()
