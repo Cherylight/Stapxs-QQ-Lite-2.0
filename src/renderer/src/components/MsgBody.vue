@@ -82,7 +82,7 @@
                 </template>
                 <template v-else-if="!hasCard()">
                     <div v-for="(item, index) in data.message"
-                        :key="data.message_id + '-m-' + index"
+                        :key="getSegmentRenderKey(stableMessageKey, data.message, Number(index))"
                         :class="View.isMsgInline(item.type) ? 'msg-inline' : ''">
                         <div v-if="item.type === undefined" />
                         <span v-else-if="isDebugMsg" class="msg-text">{{ item }}</span>
@@ -120,7 +120,7 @@
                                 </span>
                             </button>
                             <div v-if="!shouldShowImagePlaceholder(item, Number(index)) &&
-                                     (!getImgSrc(item.url, Number(index)) || failedImageSources[index] === getImgSrc(item.url, Number(index)))"
+                                (!getDisplayImgSrc(item, Number(index)) || failedImageSources[getImageIdentity(Number(index))] === getDisplayImgSrc(item, Number(index)))"
                                 class="msg-image-load-failure">
                                 <font-awesome-icon :icon="['fas', 'image']" />
                                 <span>{{ $t('加载图片失败') }}</span>
@@ -133,17 +133,23 @@
                                     rel="noopener noreferrer">{{ $t('预览图片') }}</a>
                             </div>
                             <button v-else-if="!shouldShowImagePlaceholder(item, Number(index))"
-                                :key="getImgSrc(item.url, Number(index))"
                                 type="button"
                                 class="msg-image-preview"
                                 :aria-label="item.summary || $t('预览图片')"
                                 @click="imgClick(item)">
                                 <img :title="item.summary || $t('预览图片')"
                                     :alt="$t('图片')"
-                                    :class="imgStyle(data.message.length, Number(index), isImageFace(item))"
-                                    :src="getImgSrc(item.url, Number(index))"
+                                    :class="[
+                                        imgStyle(data.message.length, Number(index), isImageFace(item)),
+                                        {
+                                            'long-img': imageLayoutStates[getImageIdentity(Number(index))]?.long,
+                                            'light': imageLayoutStates[getImageIdentity(Number(index))]?.light,
+                                        },
+                                    ]"
+                                    :style="imageLayoutStates[getImageIdentity(Number(index))]?.width ? { '--width': imageLayoutStates[getImageIdentity(Number(index))].width } : undefined"
+                                    :src="getDisplayImgSrc(item, Number(index))"
                                     data-type="image"
-                                    @load="imageLoaded"
+                                    @load="imageLoaded($event, getImageIdentity(Number(index)))"
                                     @error="messageImageFailed(item, Number(index), $event)">
                             </button>
                         </template>
@@ -396,7 +402,7 @@ import Option from '@renderer/function/option'
 import markdownit from 'markdown-it'
 
 import { MsgBodyFuns as ViewFuns } from '@renderer/function/model/msg-body'
-import { watch, onMounted, onBeforeUnmount, nextTick, provide, inject, useTemplateRef, ref } from 'vue'
+import { computed, watch, onMounted, onBeforeUnmount, nextTick, provide, inject, toRaw, useTemplateRef, ref } from 'vue'
 import { Connector } from '@renderer/function/connect'
 import { useSettingsStore } from '@renderer/state/settings'
 import { Logger, LogType, PopInfo, PopType } from '@renderer/function/base'
@@ -451,6 +457,16 @@ import {
     type ForwardSegment,
     type HistoryChat,
 } from '@renderer/function/utils/messageMedia'
+import {
+    findImageSegmentByIdentity,
+    getImageSegmentIdentity,
+    getOptimisticImagePreview,
+    getSegmentRenderKey,
+    getStableMessageKey,
+    resolveDisplayImageSrc,
+    type ImageDisplayDecision,
+    type ReadyImageTransition,
+} from '@renderer/function/utils/imageTransition'
 import JsonSegComp from './msg-component/JsonSegComp.vue'
 import XmlSegComp from './msg-component/XmlSegComp.vue'
 import VoiceMsg from './VoiceMsg.vue'
@@ -539,10 +555,17 @@ const senderInfo = ref(null as any)
 const trueLang = getTrueLang()
 const textIndex = ref({} as { [key: string]: number })
 const resolvedImages = ref({} as Record<string, string>)
-const failedImageSources = ref<Record<number, string>>({})
+const failedImageSources = ref<Record<string, string>>({})
+const loadedImageSources = ref<Record<string, string>>({})
+const readyImageTransitions = ref<Record<string, ReadyImageTransition>>({})
+const imageLayoutStates = ref<Record<string, { long: boolean; light: boolean; width?: string }>>({})
+const inFlightPreloads: Record<string, string> = {}
+const failedPreloadTargets = ref<Record<string, string>>({})
+const preloadTokens: Record<string, number> = {}
 const pendingForwards = new Set<ForwardSegment>()
 let disposed = false
 onBeforeUnmount(() => { disposed = true })
+const stableMessageKey = computed(() => getStableMessageKey(data))
 const manualImageLoads = ref({} as Record<string, boolean>)
 const pendingImageLoads = ref({} as Record<string, boolean>)
 
@@ -596,9 +619,140 @@ function getImgSrc(url: string | undefined, index: number): string {
     return resolvedImages.value[getImageKey(index, url)] ?? backend.proxyUrl(url ?? '')
 }
 
+function getImageIdentity(index: number): string {
+    return getImageSegmentIdentity(data.message, index) ?? `seg-${index}`
+}
+
+function getDisplayImageDecision(item: { url?: string }, index: number): ImageDisplayDecision {
+    const imageId = getImageIdentity(index)
+    const targetSrc = getImgSrc(item.url, index)
+    const optimisticRaw = getOptimisticImagePreview(item, toRaw)
+    const optimisticPreviewSrc = optimisticRaw ? backend.proxyUrl(optimisticRaw) : undefined
+    return resolveDisplayImageSrc({
+        targetSrc,
+        readyTransition: readyImageTransitions.value[imageId],
+        loadedSrc: loadedImageSources.value[imageId],
+        optimisticPreviewSrc,
+        failedSrc: failedImageSources.value[imageId],
+        preloadFailed: failedPreloadTargets.value[imageId] === targetSrc,
+    })
+}
+
+function getDisplayImgSrc(item: { url?: string }, index: number): string {
+    return getDisplayImageDecision(item, index).src
+}
+
+function preloadImageUrl(src: string): Promise<boolean> {
+    if (!src) return Promise.resolve(false)
+    return new Promise((resolve) => {
+        const img = new Image()
+        let settled = false
+        const finish = (ok: boolean) => {
+            if (settled) return
+            settled = true
+            img.onload = null
+            img.onerror = null
+            resolve(ok)
+        }
+        const decodeAndFinish = () => {
+            if (typeof img.decode === 'function') {
+                img.decode().then(() => finish(true), () => finish(true))
+            } else {
+                finish(true)
+            }
+        }
+        img.onload = decodeAndFinish
+        img.onerror = () => finish(false)
+        img.src = src
+        if (img.complete && img.naturalWidth > 0) {
+            decodeAndFinish()
+        }
+    })
+}
+
+async function preloadTargetImage(imageId: string, targetSrc: string) {
+    if (!targetSrc || disposed) return
+    if (inFlightPreloads[imageId] === targetSrc || failedPreloadTargets.value[imageId] === targetSrc) return
+    const message = data
+    const token = (preloadTokens[imageId] ?? 0) + 1
+    preloadTokens[imageId] = token
+    inFlightPreloads[imageId] = targetSrc
+    try {
+        let preloadSrc = targetSrc
+        if (backend.isMobile() && !preloadSrc.startsWith('data:')) {
+            preloadSrc = await backend.proxyImageUrl(preloadSrc)
+        }
+        if (disposed || preloadTokens[imageId] !== token || message !== data) return
+        const ok = await preloadImageUrl(preloadSrc)
+        if (disposed || preloadTokens[imageId] !== token || message !== data) return
+        const current = findImageSegmentByIdentity(data.message, imageId)
+        if (!current || getImgSrc(current.segment.url, current.index) !== targetSrc) return
+        if (ok) {
+            readyImageTransitions.value[imageId] = { target: targetSrc, src: preloadSrc }
+            loadedImageSources.value[imageId] = preloadSrc
+            delete failedPreloadTargets.value[imageId]
+            if (failedImageSources.value[imageId] === preloadSrc || failedImageSources.value[imageId] === targetSrc) {
+                delete failedImageSources.value[imageId]
+            }
+        } else {
+            failedPreloadTargets.value[imageId] = targetSrc
+        }
+    } finally {
+        if (inFlightPreloads[imageId] === targetSrc) {
+            delete inFlightPreloads[imageId]
+        }
+    }
+}
+
+watch(
+    () => {
+        if (!Array.isArray(data.message)) return []
+        return data.message.map((item: any, index: number) => {
+            if (item?.type !== 'image' || item.file === 'marketface') return null
+            const imageId = getImageIdentity(index)
+            const targetSrc = getImgSrc(item.url, index)
+            const hidden = shouldShowImagePlaceholder(item, index)
+            const decision = getDisplayImageDecision(item, index)
+            return {
+                imageId,
+                targetSrc,
+                shouldPreload: !hidden && decision.shouldPreloadTarget,
+            }
+        })
+    },
+    (entries) => {
+        const validImageIds = new Set<string>()
+        for (const entry of entries) {
+            if (!entry) continue
+            validImageIds.add(entry.imageId)
+            if (entry.shouldPreload && entry.targetSrc) {
+                void preloadTargetImage(entry.imageId, entry.targetSrc)
+            }
+        }
+        const staleSlots = new Set<string>([
+            ...Object.keys(loadedImageSources.value),
+            ...Object.keys(readyImageTransitions.value),
+            ...Object.keys(imageLayoutStates.value),
+            ...Object.keys(failedImageSources.value),
+            ...Object.keys(failedPreloadTargets.value),
+        ])
+        for (const slot of staleSlots) {
+            if (!validImageIds.has(slot)) {
+                delete loadedImageSources.value[slot]
+                delete readyImageTransitions.value[slot]
+                delete imageLayoutStates.value[slot]
+                delete failedImageSources.value[slot]
+                delete failedPreloadTargets.value[slot]
+                delete inFlightPreloads[slot]
+            }
+        }
+    },
+    { immediate: true },
+)
+
 function getImageSlotKey(index: number) {
     const chat = chatStore.chatInfo.show
-    return `${authStore.loginInfo.uin}-${chat.type}-${chat.id}-${data.message_id}-${index}`
+    return `${authStore.loginInfo.uin}-${chat.type}-${chat.id}-${stableMessageKey.value}-${getImageIdentity(index)}`
 }
 
 function getImageKey(index: number, url: string | undefined) {
@@ -671,10 +825,18 @@ function imgClick(item: { url?: string }) {
 }
 
 function messageImageFailed(item: { url?: string }, index: number, event: Event) {
-    const src = getImgSrc(item.url, index)
-    if (isTauriHistoryAvailable() && (event.currentTarget as HTMLImageElement).getAttribute('src') !== src) return
-    failedImageSources.value[index] = src
-    void retryHistoryImage(item, index)
+    const imageId = getImageIdentity(index)
+    const decision = getDisplayImageDecision(item, index)
+    const src = decision.src
+    const elementSrc = (event.currentTarget as HTMLImageElement).getAttribute('src')
+    if (elementSrc !== src) return
+    if (loadedImageSources.value[imageId] === src) {
+        delete loadedImageSources.value[imageId]
+    }
+    failedImageSources.value[imageId] = src
+    if (!decision.isFallback) {
+        void retryHistoryImage(item, index)
+    }
 }
 
 async function retryHistoryImage(item: { url?: string }, index: number) {
@@ -682,13 +844,15 @@ async function retryHistoryImage(item: { url?: string }, index: number) {
     const key = getImageKey(index, item.url)
     if (!isTauriHistoryAvailable() || !selfId || pendingImageLoads.value[key]) return
     const message = data
+    const imageId = getImageIdentity(index)
     pendingImageLoads.value[key] = true
     try {
         const chat = type === 'merge' ? undefined : historyChatForView(chatStore.chatInfo.show)
         const src = await resolveHistoryMessageImage(selfId, message, index, chat)
         if (src && !disposed && !message.revoked && message === data && selfId === authStore.loginInfo.uin) {
             resolvedImages.value[getImageKey(index, item.url)] = src
-            delete failedImageSources.value[index]
+            delete failedImageSources.value[imageId]
+            delete failedPreloadTargets.value[imageId]
         }
     } finally {
         pendingImageLoads.value[key] = false
@@ -718,7 +882,7 @@ function preImgClick(img: string) {
     }
 }
 
-async function imageLoaded(event: Event) {
+async function imageLoaded(event: Event, imageId?: string) {
     const img = event.target as HTMLImageElement
 
     if(backend.isMobile() && img.src && !img.src.startsWith('data:')
@@ -727,28 +891,56 @@ async function imageLoaded(event: Event) {
         return
     }
 
+    const loadedSrc = img.getAttribute('src') || img.currentSrc || img.src
+    if (imageId !== undefined && loadedSrc) {
+        loadedImageSources.value[imageId] = loadedSrc
+        if (failedImageSources.value[imageId] === loadedSrc) {
+            delete failedImageSources.value[imageId]
+        }
+    }
+
     const vh = document.documentElement.clientHeight || document.body.clientHeight
     const imgHeight = img.naturalHeight || img.height
     let imgWidth = img.naturalWidth || img.width
 
-    const aspectRatio = imgHeight / imgWidth
+    const aspectRatio = imgWidth > 0 ? imgHeight / imgWidth : 0
+    const isLong = aspectRatio > 2.5
 
-    if (aspectRatio > 2.5) {
-        img.classList.add('long-img')
+    if (!isLong && imgHeight > vh * 0.35 && imgHeight > 0) {
+        imgWidth = (imgWidth * (vh * 0.35)) / imgHeight
+    }
+
+    const widthCss = `${imgWidth}px`
+    if (imageId !== undefined) {
+        imageLayoutStates.value[imageId] = {
+            long: isLong,
+            light: isLong ? Boolean(imageLayoutStates.value[imageId]?.light) : false,
+            width: widthCss,
+        }
+    } else {
+        img.classList.toggle('long-img', isLong)
+        if (!isLong) img.classList.remove('light')
+        img.style.setProperty('--width', widthCss)
+    }
+
+    if (isLong) {
         try {
             const picLight = ( await getForegroundToneGridFromImageUrl(backend.proxyUrl(img.src), 0.4))[1][1] === 'light'
-            if(picLight) {
-                img.classList.add('light')
+            if (!disposed) {
+                if (imageId !== undefined) {
+                    const current = imageLayoutStates.value[imageId]
+                    if (current?.long) {
+                        imageLayoutStates.value[imageId] = { ...current, light: picLight }
+                    }
+                } else {
+                    img.classList.toggle('light', picLight)
+                }
             }
         } catch {
             // do nothing
         }
-    } else {
-        if (imgHeight > vh * 0.35)
-            imgWidth = (imgWidth * (vh * 0.35)) / imgHeight
     }
 
-    img.style.setProperty('--width', `${imgWidth}px`)
     emit('imageLoaded', img.offsetHeight)
 }
 

@@ -104,7 +104,7 @@
                         <MsgBody v-else-if="(msgIndex.post_type === 'message' ||
                                      msgIndex.post_type === 'message_sent') &&
                                      msgIndex.message.length > 0"
-                            :key="msgIndex.fake_message_id ?? msgIndex.message_id"
+                            :key="getStableMessageKey(msgIndex)"
                             :selected="multipleSelectList.includes(msgIndex.message_id) || tags.menuDisplay.menuSelectedMsgId == msgIndex.message_id"
                             :data="msgIndex"
                             :image-list-header="chatImg"
@@ -137,7 +137,7 @@
                         <MsgBody v-if=" (msgIndex.post_type === 'message' ||
                                      msgIndex.post_type === 'message_sent') &&
                                      msgIndex.message.length > 0"
-                            :key="msgIndex.fake_message_id ?? msgIndex.message_id"
+                            :key="getStableMessageKey(msgIndex)"
                             :selected="multipleSelectList.includes(msgIndex.message_id) || tags.menuDisplay.menuSelectedMsgId == msgIndex.message_id"
                             :data="msgIndex"
                             @scroll-to-msg="scrollToMsg"
@@ -641,6 +641,7 @@ import {
     countAppendedMessages,
     createChatScrollAnchor,
 } from '@renderer/function/utils/chatScrollAnchor'
+import { getStableMessageKey } from '@renderer/function/utils/imageTransition'
 import { useQuotedMessagesStore } from '@renderer/state/quotedMessages'
 import {
     BaseChatInfoElem,
@@ -2887,7 +2888,13 @@ function markFirstLoadedMessagesRead() {
 }
 
 function maybeTrimOversizedList(wasPinned: boolean) {
-    if (list.length <= 200 || uiStore.nowGetHistory || !wasPinned || trimReloadPending) return
+    if (
+        list.length <= 200 ||
+        uiStore.nowGetHistory ||
+        !wasPinned ||
+        trimReloadPending ||
+        list.some((item) => item?.fake_msg !== undefined)
+    ) return
     trimReloadPending = true
     const info = {
         type: chat.show.type,

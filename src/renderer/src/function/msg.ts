@@ -40,7 +40,7 @@ import {
     sendIdentifyData,
     sendStatEvent,
 } from '@renderer/function/utils/appUtil'
-import { reactive, markRaw } from 'vue'
+import { reactive, markRaw, toRaw } from 'vue'
 import { PopInfo, PopType, Logger, LogType } from './base'
 import { Connector, login, saveConnectionToHistory } from './connect'
 import {
@@ -108,6 +108,35 @@ import {
     historyRequestTracker,
 } from './utils/historyRequest'
 import { preserveTrailingLiveMessages } from './utils/chatScrollAnchor'
+import {
+    carryOptimisticImagePreviews,
+    findPendingFakeMessage,
+    hasConfirmedOptimisticMessage,
+    hasUnresolvedOptimisticMessage,
+    PendingSelfNoticeBuffer,
+    reconcileOptimisticWithExisting,
+} from './utils/imageTransition'
+
+const pendingSelfNotices = new PendingSelfNoticeBuffer<{ data: any; chatId: string | number }>(2000)
+
+function applyConfirmedFakeMessage(fakeMsg: any, rawData: any) {
+    const trueMsg = getMsgData(
+        'message_list',
+        buildMsgList([rawData]),
+        msgPath.message_list,
+    )
+    return getMessageList(trueMsg).then((parsedList) => {
+        if (parsedList?.length == 1 && fakeMsg.fake_msg !== undefined) {
+            carryOptimisticImagePreviews(fakeMsg.message, parsedList[0].message, toRaw)
+            // 使用消息对象引用直接更新，避免索引问题
+            fakeMsg.message = parsedList[0].message
+            fakeMsg.raw_message = parsedList[0].raw_message
+            fakeMsg.time = parsedList[0].time
+            fakeMsg.fake_msg = undefined
+            fakeMsg.revoke = false
+        }
+    })
+}
 
 const popInfo = new PopInfo()
 // eslint-disable-next-line
@@ -1038,13 +1067,46 @@ const msgFunctions = {
         } else if (echoList[1] == 'uuid') {
             const messageId = echoList[2]
             // 去 messagelist 里找到这条消息
-            chatStore.messageList.forEach((item) => {
-                if (item.message_id == messageId) {
-                    item.message_id = msg.message_id
-                    item.fake_msg = false
-                    return
+            let needFetchSentMsg = true
+            const matchedItem = chatStore.messageList.find(
+                (item) => item.message_id == messageId || item.fake_message_id == messageId,
+            )
+            if (matchedItem) {
+                const deduplicated = reconcileOptimisticWithExisting(
+                    chatStore.messageList,
+                    matchedItem,
+                    msg.message_id,
+                    toRaw,
+                )
+                if (deduplicated) {
+                    pendingSelfNotices.take(msg.message_id)
+                    needFetchSentMsg = false
+                } else {
+                    matchedItem.message_id = msg.message_id
+                    if (matchedItem.fake_msg === true) {
+                        matchedItem.fake_msg = false
+                    }
+                    const stashed = pendingSelfNotices.take(msg.message_id)
+                    if (stashed) {
+                        if (matchedItem.fake_msg !== undefined) {
+                            void applyConfirmedFakeMessage(matchedItem, stashed.data)
+                        }
+                        needFetchSentMsg = false
+                    } else if (matchedItem.fake_msg === undefined) {
+                        needFetchSentMsg = false
+                    }
                 }
-            })
+            } else {
+                const stashed = pendingSelfNotices.take(msg.message_id)
+                if (stashed) {
+                    newMsg('_', stashed.data, true)
+                    needFetchSentMsg = false
+                }
+            }
+            if (!hasUnresolvedOptimisticMessage(chatStore.messageList)) {
+                pendingSelfNotices.flushAll((entry) => newMsg('_', entry.data, true))
+            }
+            if (!needFetchSentMsg) return
             // 请求消息内容
             // PS：其实有消息通知的情况下不需要再去主动获取了
             // 但是为了兼容没有开启自身消息通知的情况，还是保留了这个功能
@@ -1307,33 +1369,16 @@ const msgFunctions = {
                     )
                 }, 5000)
             } else {
-                // 列表内最近的一条 fake_msg（倒序查找）
-                let fakeMsg = null as any
-                for (let i = chatStore.messageList.length - 1; i > 0; i--) {
-                    const msg = chatStore.messageList[i]
-                    if (msg.fake_msg != undefined && info.sender == authStore.loginInfo.uin) {
-                        fakeMsg = msg
-                        break
-                    }
-                }
+                // 列表内对应的 fake_msg（严格按 message_id 精确匹配）
+                const fakeMsg = findPendingFakeMessage(
+                    chatStore.messageList,
+                    info.sender,
+                    authStore.loginInfo.uin,
+                    info.message_id,
+                )
                 // 预发送消息刷新
                 if (fakeMsg != null) {
-                    // 将这条消息直接替换掉
-                    const trueMsg = getMsgData(
-                        'message_list',
-                        buildMsgList([msg.data]),
-                        msgPath.message_list,
-                    )
-                    getMessageList(trueMsg).then((trueMsg) => {
-                        if (trueMsg?.length == 1) {
-                            // 使用消息对象引用直接更新，避免索引问题
-                            fakeMsg.message = trueMsg[0].message
-                            fakeMsg.raw_message = trueMsg[0].raw_message
-                            fakeMsg.time = trueMsg[0].time
-                            fakeMsg.fake_msg = undefined
-                            fakeMsg.revoke = false
-                        }
-                    })
+                    void applyConfirmedFakeMessage(fakeMsg, msg.data)
                 }
             }
         }
@@ -2342,7 +2387,7 @@ function revokeMsg(_: string, msg: any) {
 }
 
 let qed_try_times = 0
-function newMsg(_: string, data: any) {
+function newMsg(_: string, data: any, skipPendingSelfStash = false) {
     const { $t } = app.config.globalProperties
     const authStore = useAuthStore()
     const uiStore = useUIStore()
@@ -2372,36 +2417,22 @@ function newMsg(_: string, data: any) {
         const peer = info.group_id == null && sender == loginId ? info.target_id ?? id : id
         const incomingChat = { type: info.group_id == null ? 'user' : 'group', id: peer }
         const isCurrentChat = peer == showId && incomingChat.type === chatStore.chatInfo.show.type
-        // 列表内最近的一条 fake_msg（倒序查找）
-        let fakeMsg = null as any
-        for (let i = chatStore.messageList.length - 1; isCurrentChat && i > 0; i--) {
-            const msg = chatStore.messageList[i]
-            if (msg.fake_msg != undefined && sender == loginId) {
-                fakeMsg = msg
-                break
+        // 列表内对应的 fake_msg（仅限当前会话，严格按 message_id 精确匹配；未分配服务端 ID 前暂存等待 sendMsgBack）
+        if (isCurrentChat && String(sender) === String(loginId) && info.message_id != null) {
+            const fakeMsg = findPendingFakeMessage(chatStore.messageList, sender, loginId, info.message_id)
+            if (fakeMsg != null) {
+                void applyConfirmedFakeMessage(fakeMsg, data)
+                return
             }
-        }
-        // 预发送消息刷新
-        if (fakeMsg != null) {
-            // 将这条消息直接替换掉
-            const trueMsg = getMsgData(
-                'message_list',
-                buildMsgList([data]),
-                msgPath.message_list,
-            )
-            getMessageList(trueMsg).then((trueMsg) => {
-                if (trueMsg?.length == 1) {
-                    // 使用消息对象引用直接更新，避免索引问题
-                    fakeMsg.message = trueMsg[0].message
-                    fakeMsg.raw_message = trueMsg[0].raw_message
-                    fakeMsg.time = trueMsg[0].time
-                    fakeMsg.fake_msg = undefined
-                    fakeMsg.revoke = false
-                }
-            })
-            // 移除最顶端的一条消息以被动刷新整个列表
-            chatStore.messageList.shift()
-            return
+            if (hasConfirmedOptimisticMessage(chatStore.messageList, info.message_id)) {
+                return
+            }
+            if (!skipPendingSelfStash && hasUnresolvedOptimisticMessage(chatStore.messageList)) {
+                pendingSelfNotices.stash(info.message_id, { data, chatId: showId }, (entry) => {
+                    newMsg('_', entry.data, true)
+                })
+                return
+            }
         }
 
         // 刷新 favicon

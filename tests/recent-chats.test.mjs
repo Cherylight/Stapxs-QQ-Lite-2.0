@@ -1,6 +1,12 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { preserveTrailingLiveMessages } from '../src/renderer/src/function/utils/chatScrollAnchor.ts'
+import {
+    getSegmentRenderKey,
+    getStableMessageKey,
+    hasConfirmedOptimisticMessage,
+    reconcileOptimisticWithExisting,
+} from '../src/renderer/src/function/utils/imageTransition.ts'
 import { createRecentChats } from '../src/renderer/src/function/utils/recentChats.ts'
 
 const a = { type: 'group', id: 1 }
@@ -84,8 +90,6 @@ test('revocation without a subsequent push evicts the cached row and old ids exp
     assert.deepEqual(cache.filterRecalled([row(1)]), [row(1)])
 })
 
-const bubbleKey = item => item.fake_message_id ?? item.message_id
-
 test('A → B → A keeps sent bubble keys when the server refreshes cached rows', () => {
     const cache = createRecentChats(20)
     cache.open(7, a)
@@ -97,18 +101,18 @@ test('A → B → A keeps sent bubble keys when the server refreshes cached rows
     cache.open(7, b)
     cache.leave([{ ...row(1), fake_message_id: 'other-chat' }])
     const restored = cache.open(7, a)
-    assert.deepEqual(restored.map(bubbleKey), ['uuid-a', 'uuid-b'])
+    assert.deepEqual(restored.map(getStableMessageKey), ['uuid-a', 'uuid-b'])
     const history = [
         { ...row('1'), message: ['server'] },
         { ...row(2), message: ['server'] },
     ]
     const refreshed = preserveTrailingLiveMessages([...restored, row(4)], history)
-    assert.deepEqual(refreshed.map(bubbleKey), ['uuid-a', 'uuid-b', 4])
+    assert.deepEqual(refreshed.map(getStableMessageKey), ['uuid-a', 'uuid-b', '4'])
     assert.deepEqual(refreshed[0].message, ['server'])
     assert.equal(refreshed[0].fake_msg, undefined)
     assert.equal(history[0].fake_message_id, undefined)
-    assert.deepEqual(preserveTrailingLiveMessages(refreshed, history).map(bubbleKey),
-        ['uuid-a', 'uuid-b', 4])
+    assert.deepEqual(preserveTrailingLiveMessages(refreshed, history).map(getStableMessageKey),
+        ['uuid-a', 'uuid-b', '4'])
 })
 
 test('a self notification before sendMsgBack must not cache a temporary UUID as a real ID', () => {
@@ -119,7 +123,7 @@ test('a self notification before sendMsgBack must not cache a temporary UUID as 
         { message_id: 'uuid', fake_message_id: 'uuid', fake_msg: undefined },
         { ...row(2), fake_message_id: 'waiting-for-get-msg', fake_msg: false },
     ])
-    assert.deepEqual(cache.open(7, a).map(bubbleKey), ['confirmed'])
+    assert.deepEqual(cache.open(7, a).map(getStableMessageKey), ['confirmed'])
 })
 
 test('history after sendMsgBack but before get_msg keeps the key and uses confirmed data', () => {
@@ -127,5 +131,28 @@ test('history after sendMsgBack but before get_msg keeps the key and uses confir
     const history = [{ ...row('42'), message: ['confirmed'] }]
     const refreshed = preserveTrailingLiveMessages([sent], history)
     assert.deepEqual(refreshed, [{ ...history[0], fake_message_id: 'uuid' }])
-    assert.equal(bubbleKey(refreshed[0]), bubbleKey(sent))
+    assert.equal(getStableMessageKey(refreshed[0]), getStableMessageKey(sent))
+})
+
+test('history racing an image receipt keeps a single bubble and image slot across cache restore', () => {
+    const cache = createRecentChats(20)
+    cache.open(7, a)
+    const pending = {
+        message_id: 'uuid', fake_message_id: 'uuid', fake_msg: true,
+        message: [{ type: 'image', url: 'data:image/png;base64,AAAA' }],
+    }
+    const history = { ...row(42), message: [{ type: 'image', url: 'https://example.org/a' }] }
+    const rows = [row(1), history, pending]
+    const key = getSegmentRenderKey(getStableMessageKey(pending), pending.message, 0)
+    reconcileOptimisticWithExisting(rows, pending, '42')
+    cache.leave(rows)
+    cache.open(7, b)
+    cache.leave([])
+    const refreshed = preserveTrailingLiveMessages(cache.open(7, a), [
+        row(1), { ...row('42'), message: [{ type: 'image', url: 'https://example.org/b' }] },
+    ])
+    assert.deepEqual(refreshed.map(getStableMessageKey), ['1', 'uuid'])
+    assert.equal(hasConfirmedOptimisticMessage(refreshed, 42), true)
+    assert.equal(getSegmentRenderKey(getStableMessageKey(refreshed[1]), refreshed[1].message, 0), key)
+    assert.equal(refreshed[1].message[0].url, 'https://example.org/b')
 })

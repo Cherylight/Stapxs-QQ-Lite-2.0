@@ -161,13 +161,14 @@ test('pure helpers classify list changes, count trailing appends, preserve live 
     assert.equal(countAppendedMessages(['2', '3'], ['0', '1', '2', '3']), 0)
     assert.equal(countAppendedMessages(['1', '2'], ['1', '2', '3', '4']), 2)
 
-    // Sourcery #1: preserve in-flight live & fake_msg trailing items across trim replacement
+    // Sourcery #1: preserve in-flight live & fake_msg (both true and false) trailing items across trim replacement
     const current = [
         { message_id: 'old-1', time: 10 },
         { message_id: 'm-19', time: 100 },
         { message_id: 'm-20', time: 200 },
         { message_id: 'live-21', time: 205 },
         { message_id: 'uuid-1', time: 205, fake_msg: true },
+        { message_id: 'server-22', time: 195, fake_msg: false },
     ]
     const replacement = [
         { message_id: 'm-19', time: 100 },
@@ -175,7 +176,16 @@ test('pure helpers classify list changes, count trailing appends, preserve live 
     ]
     assert.deepEqual(
         preserveTrailingLiveMessages(current, replacement).map((m) => m.message_id),
-        ['m-19', 'm-20', 'live-21', 'uuid-1'],
+        ['m-19', 'm-20', 'live-21', 'uuid-1', 'server-22'],
+    )
+    // When server-22 is already in replacement, preserveTrailingLiveMessages breaks without duplicating it
+    const replacementWithServer22 = [...replacement, { message_id: 'server-22', time: 195 }]
+    assert.deepEqual(
+        preserveTrailingLiveMessages(
+            [{ message_id: 'm-20', time: 200 }, { message_id: 'server-22', time: 195, fake_msg: false }],
+            replacementWithServer22,
+        ).map((m) => m.message_id),
+        ['m-19', 'm-20', 'server-22'],
     )
     assert.deepEqual(
         preserveTrailingLiveMessages(
