@@ -25,6 +25,7 @@ import {
     getMsgRawTxt,
     updateBaseOnMsgList,
     updateLastestHistory,
+    latestHistoryRequest,
     sendMsgAppendInfo,
 } from '@renderer/function/utils/msgUtil'
 import {
@@ -672,9 +673,105 @@ export function rememberHistoryBoundary() {
     }
 }
 
+// Login and foreground recovery must use the same server-defined recent window.
+function requestRecentContacts(connected?: () => boolean) {
+    const map = useAuthStore().jsonMap.recent_contact
+    if (!map) return
+    if (!connected) {
+        Connector.send(map.name, {}, 'getRecentContact')
+        return
+    }
+    void Connector.callRawApi(map.name, {}, 10000).then(response => {
+        if (!connected() || response.status === 'failed' || response.data == null) return
+        mergeRecentContacts(response, connected)
+    }).catch(error => {
+        if (connected()) logger.error(error, '恢复最近会话失败')
+    })
+}
+
+function mergeRecentContacts(response: any, connected?: () => boolean) {
+    const auth = useAuthStore()
+    const contacts = useContactStore()
+    const rows = getMsgData('recent_contact', response, msgPath.recent_contact) ?? []
+    const pinned = useSettingsStore().sysConfig.top_info?.[auth.loginInfo.uin] ?? []
+    // Pinned chats are fetched separately on login. Refresh them once even
+    // when they fall outside the server window.
+    const targets = new Map<number, Session>()
+    if (connected) {
+        for (const [id, session] of contacts.baseOnMsgList) {
+            if (session.always_top || pinned.includes(id)) targets.set(id, session)
+        }
+    }
+    for (const row of rows) {
+        const id = Number(row.user_id)
+        const group = Number(row.chat_type) === 2
+        if ((!group && Number(row.chat_type) !== 1) || !Number.isSafeInteger(id) || id <= 0 ||
+            targets.has(id) || (!connected && pinned.includes(id))) continue
+        const existing = contacts.baseOnMsgList.get(id)
+        let session = existing ?? contacts.userList.find(item => getSessionId(item) === id)
+        if (!session && connected) {
+            session = resolveIncomingSession([], id, group, row.name)
+            if (group && row.name) session.group_name = row.name
+        }
+        if (!session) continue
+        if (!existing) contacts.baseOnMsgList.set(id, session)
+        targets.set(id, session)
+    }
+    // Never replace the map: it also contains conversations outside this window.
+    if (targets.size) updateBaseOnMsgList()
+    for (const [id, session] of targets) {
+        if (!connected) updateLastestHistory(session)
+        else void recoverPreview(id, session, connected)
+    }
+    groupPreviewHydrator.scheduleMissingSessions()
+}
+
+function latestPreviewMessage(response: any) {
+    const rows = getMsgData('message_list', response, msgPath.message_list)
+    return parseMsgList(rows, msgPath.message_list.type, msgPath.message_value)[0]
+}
+
+async function recoverPreview(id: number, session: Session, connected: () => boolean) {
+    const contacts = useContactStore()
+    const before = session.message_id
+    const { action, params } = latestHistoryRequest(session)
+    try {
+        const response = await Connector.callRawApi(action, params, 10000)
+        if (!connected() || response.status === 'failed' || response.data == null) return
+        const current = contacts.baseOnMsgList.get(id)
+        if (!current || current.message_id !== before) return
+        const message = latestPreviewMessage(response)
+        if (!message || getViewTime(Number(message.time)) < Number(current.time ?? 0)) return
+        const group = Boolean(current.group_id && !current.user_id)
+        const sender = Number(message.sender?.user_id ?? message.user_id)
+        const auth = useAuthStore()
+        const changed = String(message.message_id) !== String(before)
+        if (changed && !current.new_msg && sender > 0 && sender !== Number(auth.loginInfo.uin) &&
+            Number(useChatStore().chatInfo.show.id) !== id &&
+            (!group || useSettingsStore().sysConfig.group_notice_type !== 'none' ||
+                hasAccountSessionId(Option.get('notice_group'), auth.loginInfo.uin, id))) {
+            current.new_msg = true
+            contacts.newMsgCount++
+        }
+        Object.assign(current, formatMessageData(message, group))
+        updateBaseOnMsgList()
+    } catch (error) {
+        if (connected()) logger.error(error as Error, '恢复会话预览失败')
+    }
+}
+
 export async function recoverActiveHistory(connected: () => boolean) {
     const chat = useChatStore()
     const info = chat.chatInfo.show
+    if ((!info.id || useUIStore().openSideBar) && document.getElementById('messageTab')) {
+        requestRecentContacts(connected)
+        if (!useAuthStore().jsonMap.recent_contact) {
+            for (const [id, session] of useContactStore().baseOnMsgList) {
+                if (session.always_top) void recoverPreview(id, session, connected)
+            }
+        }
+        return
+    }
     const previous = historyRequestTracker.current()
     const map = useAuthStore().jsonMap.message_list
     if (!map || !previous || info.id <= 0 || !historyRequestTracker.isActive(previous.generation, info)) return
@@ -1055,21 +1152,11 @@ const msgFunctions = {
         const id = Number(echoList[1])
         if (id) {
             try {
-                // 对消息进行一次格式化处理
-                let list = getMsgData('message_list', msg, msgPath.message_list)
-                if (list != undefined) {
-                    list = parseMsgList(
-                        list,
-                        msgPath.message_list.type,
-                        msgPath.message_value,
-                    )
-                    // 更新消息列表
-                    const onmsg = contactStore.baseOnMsgList.get(Number(id))
-                    if (onmsg && list[0]) {
-                        Object.assign(onmsg, formatMessageData(list[0], Boolean(onmsg.group_id)))
-                        contactStore.baseOnMsgList.set(id, onmsg)
-                        updateBaseOnMsgList()
-                    }
+                const message = latestPreviewMessage(msg)
+                const onmsg = contactStore.baseOnMsgList.get(id)
+                if (onmsg && message && getViewTime(Number(message.time)) >= Number(onmsg.time ?? 0)) {
+                    Object.assign(onmsg, formatMessageData(message, Boolean(onmsg.group_id)))
+                    updateBaseOnMsgList()
                 }
             } catch (e) {
                 // do nothing
@@ -1463,53 +1550,7 @@ const msgFunctions = {
     /**
      * 获取会话历史
      */
-    getRecentContact: (_: string, data: any) => {
-        const authStore = useAuthStore()
-        const contactStore = useContactStore()
-        const settingsStore = useSettingsStore()
-        const list = getMsgData('recent_contact', data, msgPath.recent_contact)
-        if (list != undefined) {
-            // user_id: /peerUin
-            // time: /msgTime
-            // chat_type: /chatType
-            // 过滤掉 chatType 不是 1 和 2 的
-            let back = list.filter((item) => {
-                return item.chat_type == 1 || item.chat_type == 2
-            })
-            // 排除掉在置顶列表里的
-            const topList = settingsStore.sysConfig.top_info as {
-                [key: string]: number[]
-            } | null
-            if (topList != null) {
-                const top = topList[authStore.loginInfo.uin]
-                if (top != undefined) {
-                    back = back.filter((item) => {
-                        return top.indexOf(Number(item.user_id)) == -1
-                    })
-                }
-            }
-            // 去重
-            back = back.filter((item, index, arr) => {
-                return (
-                    arr.findIndex((item2) => {
-                        return item2.user_id == item.user_id
-                    }) == index
-                )
-            })
-            back.forEach((item) => {
-                // 去消息列表里找一下它
-                const user = contactStore.userList.find((user) => {
-                    return user.user_id == item.user_id || user.group_id == item.user_id
-                })
-                if (user) {
-                    contactStore.baseOnMsgList.set(Number(item.user_id), user)
-                    updateLastestHistory(user)
-                }
-            })
-        }
-        // “显示全部会话”会包含 recent_contact 之外的群；限流补取这些群的最后一条历史。
-        groupPreviewHydrator.scheduleMissingSessions()
-    },
+    getRecentContact: (_: string, data: any) => mergeRecentContacts(data),
 
     /**
      * 获取 cookie
@@ -1784,12 +1825,7 @@ function saveUser(msg: { [key: string]: any }, type: string) {
     // 如果获取次数大于 0 并且是双数，刷新一下历史会话
     if (listLoadTimes > 0 && listLoadTimes % 2 == 0) {
         // 获取最近的会话
-        if (authStore.jsonMap.recent_contact)
-            Connector.send(
-                authStore.jsonMap.recent_contact.name,
-                {},
-                'getRecentContact',
-            )
+        requestRecentContacts()
     }
     // 如果是分离式的好友列表，继续获取分类信息
     if (type == 'friend' && authStore.jsonMap.friend_category) {
