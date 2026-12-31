@@ -578,29 +578,26 @@ export function sendMsgRaw(
     }
 }
 
-export function updateLastestHistory(item: UserFriendElem & UserGroupElem) {
-    const authStore = useAuthStore()
-    // 发起获取历史消息请求
+export function latestHistoryRequest(item: UserFriendElem & UserGroupElem) {
+    const map = useAuthStore().jsonMap.message_list
     const type = item.user_id ? 'user' : 'group'
-    const id = item.user_id ? item.user_id : item.group_id
-    let name
-    if (authStore.jsonMap.message_list && type != 'group') {
-        name = authStore.jsonMap.message_list.private_name
-    } else {
-        name = authStore.jsonMap.message_list.name
-    }
-    Connector.send(
-        name ?? 'get_chat_history',
-        {
-            message_type: authStore.jsonMap.message_list.message_type[type],
+    const id = item.user_id || item.group_id
+    return {
+        action: (type === 'group' ? map.name : map.private_name) ?? 'get_chat_history',
+        params: {
+            message_type: map.message_type[type],
             group_id: id,
             user_id: id,
             message_seq: 0,
             message_id: 0,
             count: 1,
         },
-        'getChatHistoryOnMsg_' + id,
-    )
+    }
+}
+
+export function updateLastestHistory(item: UserFriendElem & UserGroupElem) {
+    const { action, params } = latestHistoryRequest(item)
+    Connector.send(action, params, 'getChatHistoryOnMsg_' + getSessionId(item))
 }
 
 function getSessionTime(item: UserFriendElem & UserGroupElem) {

@@ -17,6 +17,11 @@ def check_recovery(page):
     pause_login = False
     pause_history = False
     latest = 20
+    recent = [1001, 1002]
+    previews = {1001: 101, 1002: 102, 1003: 103, 1004: 104}
+    preview_calls = []
+    recent_params = []
+    delayed_preview = None
 
     def history_item(i):
         return dict(message_id=i, real_seq=i, time=1700000000 + i, post_type="message",
@@ -33,6 +38,24 @@ def check_recovery(page):
             calls.append(request["action"])
             if socket is unresponsive:
                 return
+            if request["action"] == "get_recent_contact":
+                recent_params.append(request["params"])
+                data = [dict(peerUin=str(i), chatType=2 if i == 1004 else 1, peerName=f"Name{i}",
+                             msgTime=1700000000 + previews[i]) for i in recent]
+                socket.send(json.dumps(dict(status="ok", retcode=0, data=data, echo=request["echo"])))
+                return
+            if request["action"] in ("get_friend_msg_history", "get_group_msg_history") and request["params"]["count"] == 1:
+                peer = request["params"]["user_id"]
+                preview_calls.append((peer, request["action"], request["params"]))
+                item = dict(history_item(previews[peer]), user_id=peer, sender=dict(user_id=peer, nickname="Test"))
+                if peer == 1004:
+                    item.update(group_id=peer, message_type="group")
+                response = json.dumps(dict(status="ok", retcode=0, data=dict(messages=[item]), echo=request["echo"]))
+                if peer == delayed_preview:
+                    held.append((socket, response))
+                else:
+                    socket.send(response)
+                return
             if request["action"] == "get_friend_msg_history":
                 end = request["params"]["message_id"] or latest
                 count = request["params"]["count"]
@@ -47,7 +70,7 @@ def check_recovery(page):
                 "get_version_info": {"app_name": "NapCat.Onebot", "app_version": "4.0"},
                 "get_login_info": {"user_id": account, "nickname": "Smoke"},
                 "get_friends_with_category": [
-                    {"buddyList": [{"user_id": 98765, "nickname": "Test", "remark": "Test"}]}
+                    {"buddyList": [dict(user_id=i, nickname=f"Name{i}", remark="") for i in (98765, 1001, 1002)]}
                 ],
             }.get(request["action"], [])
             response = json.dumps(dict(status="ok", retcode=0, data=data, echo=request["echo"]))
@@ -82,14 +105,62 @@ def check_recovery(page):
     connect = page.locator("#connect_btn")
     connect.evaluate("button => button.click()")
     expect(page.locator("#bar-msg")).to_have_class("active")
+    # Preserve a session outside the window, update an existing contact, and
+    # create missing private/group contacts without reloading the address book.
+    def entry(peer):
+        return page.locator(f"#messageTab #user-{peer}")
+
+    expect(entry(1001)).to_contain_text("history 101")
+    expect(entry(1002)).to_contain_text("history 102")
+    initial = next(params for peer, _, params in preview_calls if peer == 1001)
+    preview_calls.clear()
+    recent = [1001, 1003, 1003, 1004]
+    previews[1001] = 105
+    cycle(True)
+    assert recent_params[-1] == recent_params[0] == {}
+    assert sorted(peer for peer, _, _ in preview_calls) == [1001, 1003, 1004]
+    assert next(params for peer, _, params in preview_calls if peer == 1001) == initial
+    expect(entry(1001)).to_contain_text("history 105")
+    expect(entry(1002)).to_contain_text("history 102")
+    expect(entry(1003)).to_contain_text("history 103")
+    expect(entry(1004)).to_contain_text("history 104")
+    expect(entry(1001).locator(".new")).to_have_count(1)
+    expect(entry(1002).locator(".new")).to_have_count(0)
+    delayed_preview = 1001
+    recent = [1001]
+    cycle(False)
+    socket, response = held.pop()
+    socket.send(json.dumps(dict(history_item(106), self_id=account, user_id=1001,
+                                sender=dict(user_id=1001, nickname="Test"))))
+    expect(entry(1001)).to_contain_text("history 106")
+    socket.send(response)
+    page.wait_for_timeout(200)
+    expect(entry(1001)).to_contain_text("history 106")
+    # A response from a previous foreground cycle on the same socket must
+    # not update the map, even if the next window does not include that peer.
+    delayed_preview = 1003
+    previews[1003] = 107
+    recent = [1003]
+    cycle(False)
+    socket, response = held.pop()
+    recent = []
+    cycle(False)
+    socket.send(response)
+    page.wait_for_timeout(200)
+    expect(entry(1003)).to_contain_text("history 103")
+    expect(entry(1002)).to_contain_text("history 102")
+    expect(entry(1003)).to_have_count(1)
+    assert calls.count("get_version_info") == 1
+    initial_sockets = len(sockets)
+    calls.clear()
     friends = page.locator("#bar-friends")
     friends.evaluate("button => button.click()")
     for disconnected in (False, True, False):
         cycle(disconnected)
         expect(friends).to_have_class("active")
-    assert len(sockets) == 2
-    assert calls.count("get_login_info") == 4
-    assert calls.count("get_version_info") == 1
+    assert len(sockets) == initial_sockets + 1
+    assert calls.count("get_login_info") == 3
+    assert calls.count("get_version_info") == 0
 
     # Open a chat while the new socket is still verifying the account.
     pause_login = True
