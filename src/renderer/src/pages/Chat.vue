@@ -1870,7 +1870,7 @@ function showMsgMeun(event: MenuEventData, data: any) {
                     select as HTMLImageElement
                 ).src
                 tags.value.menuDisplay.copy = false
-                tags.value.menuDisplay.copyImg = true
+                tags.value.menuDisplay.copyImg = !backend.isWeb()
             }
         }
         tags.value.showMsgMenu = true

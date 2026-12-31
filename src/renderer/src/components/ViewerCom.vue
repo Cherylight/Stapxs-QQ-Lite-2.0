@@ -64,7 +64,7 @@
                                 @click.stop="resetModify" />
                             <font-awesome-icon :icon="['fas', 'download']"
                                 @click.stop="download" />
-                            <font-awesome-icon :icon="['fas', 'clipboard']"
+                            <font-awesome-icon v-if="!backend.isWeb()" :icon="['fas', 'clipboard']"
                                 @click.stop="copy" />
                             <hr>
                             <font-awesome-icon :icon="['fas', 'share']"
@@ -98,7 +98,7 @@
                             <hr>
                             <font-awesome-icon :icon="['fas', 'download']"
                                 @click.stop="downloadCanvas" />
-                            <font-awesome-icon :icon="['fas', 'clipboard']"
+                            <font-awesome-icon v-if="!backend.isWeb()" :icon="['fas', 'clipboard']"
                                 @click.stop="editCopy" />
                             <hr>
                             <font-awesome-icon :icon="['fas', 'xmark']"
@@ -1230,7 +1230,7 @@ useKeyboard('ctrl+z', ()=>{
     return true
 })
 useKeyboard('ctrl+c', ()=>{
-    if (!currentImg.value) return
+    if (backend.isWeb() || !currentImg.value) return
     if (edit.value) editCopy()
     else copy()
     return true
