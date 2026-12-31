@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
+import { preserveTrailingLiveMessages } from '../src/renderer/src/function/utils/chatScrollAnchor.ts'
 import { createRecentChats } from '../src/renderer/src/function/utils/recentChats.ts'
 
 const a = { type: 'group', id: 1 }
@@ -81,4 +82,50 @@ test('revocation without a subsequent push evicts the cached row and old ids exp
     cache.leave([])
     cache.open(7, b)
     assert.deepEqual(cache.filterRecalled([row(1)]), [row(1)])
+})
+
+const bubbleKey = item => item.fake_message_id ?? item.message_id
+
+test('A → B → A keeps sent bubble keys when the server refreshes cached rows', () => {
+    const cache = createRecentChats(20)
+    cache.open(7, a)
+    cache.leave([
+        { ...row(1), fake_message_id: 'uuid-a', message: ['cached'] },
+        { ...row(2), fake_message_id: 'uuid-b', message: ['cached'] },
+        { ...row(3), fake_message_id: 'pending', fake_msg: true },
+    ])
+    cache.open(7, b)
+    cache.leave([{ ...row(1), fake_message_id: 'other-chat' }])
+    const restored = cache.open(7, a)
+    assert.deepEqual(restored.map(bubbleKey), ['uuid-a', 'uuid-b'])
+    const history = [
+        { ...row('1'), message: ['server'] },
+        { ...row(2), message: ['server'] },
+    ]
+    const refreshed = preserveTrailingLiveMessages([...restored, row(4)], history)
+    assert.deepEqual(refreshed.map(bubbleKey), ['uuid-a', 'uuid-b', 4])
+    assert.deepEqual(refreshed[0].message, ['server'])
+    assert.equal(refreshed[0].fake_msg, undefined)
+    assert.equal(history[0].fake_message_id, undefined)
+    assert.deepEqual(preserveTrailingLiveMessages(refreshed, history).map(bubbleKey),
+        ['uuid-a', 'uuid-b', 4])
+})
+
+test('a self notification before sendMsgBack must not cache a temporary UUID as a real ID', () => {
+    const cache = createRecentChats(20)
+    cache.open(7, a)
+    cache.leave([
+        { ...row(1), fake_message_id: 'confirmed' },
+        { message_id: 'uuid', fake_message_id: 'uuid', fake_msg: undefined },
+        { ...row(2), fake_message_id: 'waiting-for-get-msg', fake_msg: false },
+    ])
+    assert.deepEqual(cache.open(7, a).map(bubbleKey), ['confirmed'])
+})
+
+test('history after sendMsgBack but before get_msg keeps the key and uses confirmed data', () => {
+    const sent = { ...row(42), fake_message_id: 'uuid', fake_msg: false, revoke: true }
+    const history = [{ ...row('42'), message: ['confirmed'] }]
+    const refreshed = preserveTrailingLiveMessages([sent], history)
+    assert.deepEqual(refreshed, [{ ...history[0], fake_message_id: 'uuid' }])
+    assert.equal(bubbleKey(refreshed[0]), bubbleKey(sent))
 })

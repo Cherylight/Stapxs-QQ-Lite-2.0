@@ -65,16 +65,27 @@ export function preserveTrailingLiveMessages<T extends Record<string, any>>(
     if (replacementList.length === 0 || currentList.length === 0) {
         return replacementList
     }
-    const replacementIds = new Set<string>()
+    const replacementIds = new Map<string, number>()
     let latestTime = Number.NEGATIVE_INFINITY
-    for (const item of replacementList) {
+    for (const [index, item] of replacementList.entries()) {
         if (item?.message_id != null) {
-            replacementIds.add(String(item.message_id))
+            replacementIds.set(String(item.message_id), index)
         }
         const time = Number(item?.time)
         if (Number.isFinite(time) && time > latestTime) {
             latestTime = time
         }
+    }
+
+    // 缓存中的自发消息以发送时的 UUID 渲染。刷新历史时沿用该 key，
+    // 避免 TransitionGroup 同时显示旧气泡的退场和新气泡的入场。
+    let refreshed = replacementList
+    for (const row of currentList) {
+        if (row?.fake_message_id == null || row.fake_msg === true || row.message_id == null) continue
+        const index = replacementIds.get(String(row.message_id))
+        if (index === undefined || replacementList[index].fake_message_id != null) continue
+        if (refreshed === replacementList) refreshed = replacementList.slice()
+        refreshed[index] = { ...replacementList[index], fake_message_id: row.fake_message_id }
     }
 
     const trailing: T[] = []
@@ -91,9 +102,9 @@ export function preserveTrailingLiveMessages<T extends Record<string, any>>(
         if (!isRecentOrUnstamped) break
         trailing.push(item)
     }
-    if (trailing.length === 0) return replacementList
+    if (trailing.length === 0) return refreshed
     trailing.reverse()
-    return [...replacementList, ...trailing]
+    return [...refreshed, ...trailing]
 }
 
 export function isScrollAtBottom(

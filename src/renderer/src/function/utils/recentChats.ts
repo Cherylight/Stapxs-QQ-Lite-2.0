@@ -11,6 +11,8 @@ function key(self: unknown, chat: Chat) {
 }
 
 function cacheable(row: Row) {
+    // 自身消息推送可能先于 sendMsgBack 清除 fake_msg，此时还没有服务器 ID。
+    if (row.fake_message_id != null && (row.message_id == null || row.message_id === row.fake_message_id)) return false
     // 撤回提示可能携带用于重新编辑的 originMsg，只允许当前页面持有。
     return row.fake_msg === undefined && !row.revoked && !row.originMsg &&
         !row.notice_type?.includes('recall') && row.sub_type !== 'recall' &&
