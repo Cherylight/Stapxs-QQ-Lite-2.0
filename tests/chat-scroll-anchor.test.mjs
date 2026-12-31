@@ -512,21 +512,3 @@ test('source invariants cover msg.ts, appUtil.ts, Chat.vue, and chat.css fixes',
     assert.match(chatVue, /function chatScroll\(event: Event, pass: boolean\) \{\s*\r?\n\s*if \(pass\) return/)
     assert.match(chatVue, /searchJumpTimer/)
 })
-
-test('native bottom overscroll returns without a second scroll or losing the pin', () => {
-    const tl = createMockTimeline({ initialHeights: [400, 400, 400] })
-    tl.anchor.scrollToBottom()
-    tl.pan.dispatch('touchstart')
-    tl.userScrollTo(655)
-    tl.userScrollTo(630)
-    tl.pan.dispatch('touchend')
-    for (const top of [620, 607, 601, 600]) {
-        tl.userScrollTo(top)
-        tl.anchor.reconcile()
-        assert.equal(tl.pan.scrollTop, top)
-        assert.equal(tl.anchor.isPinnedToBottom(), true)
-    }
-    assert.deepEqual(tl.pinnedHistory, [])
-    tl.userScrollTo(595)
-    assert.equal(tl.anchor.isPinnedToBottom(), false)
-})

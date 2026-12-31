@@ -493,7 +493,7 @@ export function createChatScrollAnchor(
         }
 
         activeAnimation = null
-        if (pan.scrollTop !== bottomTop) applyImmediateScrollTop(bottomTop)
+        applyImmediateScrollTop(bottomTop)
     }
 
     function reconcileUnpinned(pan: HTMLElement) {
@@ -546,9 +546,6 @@ export function createChatScrollAnchor(
     function reconcile(opts?: { forceBottom?: boolean; smoothBottom?: boolean }) {
         const pan = options.getPan()
         if (!pan || !hasValidSize(pan) || options.isSuspended?.()) return
-
-        // Writing scrollTop during WebKit's elastic return restarts the spring.
-        if (!opts?.forceBottom && pan.scrollTop > Math.max(0, pan.scrollHeight - pan.clientHeight)) return
 
         if (isPointerInteracting && !opts?.forceBottom) {
             pendingReconcileAfterInteraction = true
@@ -613,7 +610,7 @@ export function createChatScrollAnchor(
         const clampedByShrink =
             maxTop <= 1 ||
             (maxTop < lastObservedMaxScrollTop - 0.5 && atBottomRaw)
-        const movedUp = !clampedByShrink && pan.scrollTop < Math.min(maxTop, lastObservedScrollTop) - 0.5
+        const movedUp = !clampedByShrink && pan.scrollTop < lastObservedScrollTop - 0.5
         lastObservedScrollTop = pan.scrollTop
         lastObservedMaxScrollTop = maxTop
 
@@ -731,7 +728,7 @@ export function createChatScrollAnchor(
             return
         }
         const maxTop = Math.max(0, pan.scrollHeight - pan.clientHeight)
-        const movedUp = maxTop > 0 && pan.scrollTop < Math.min(maxTop, lastObservedScrollTop) - 0.5
+        const movedUp = maxTop > 0 && pan.scrollTop < lastObservedScrollTop - 0.5
         lastObservedScrollTop = pan.scrollTop
         lastObservedMaxScrollTop = maxTop
         const atBottom = !movedUp && isScrollAtBottom(pan, threshold)
